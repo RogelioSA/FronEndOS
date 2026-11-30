@@ -1996,6 +1996,11 @@ export class ApiService{
     return this.https.get(url, { headers, responseType: 'text' as 'json' });
   }
 
+  descargarAdjunto(adjuntoId: number): Observable<Blob> {
+    const url = `${this.baseUrl}/general/Adjunto/download/${adjuntoId}`;
+    return this.https.get(url, { headers: this.getHeaders(), responseType: 'blob' });
+  }
+
   //registro asistencia
   getRegistroAsistenciaPolitica(): Observable<any> {
     const headers = this.getHeaders();

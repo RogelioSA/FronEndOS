@@ -1,10 +1,10 @@
 import { CommonModule, DatePipe } from '@angular/common';
 import { TestBed } from '@angular/core/testing';
 import { of } from 'rxjs';
-import { Workbook } from 'exceljs';
 
 import { ApiService } from '../../services/api.service';
 import { MantoMarcacionesComponent } from './manto-marcaciones.component';
+import { leerImagenConformidad } from './reporte-conformidad';
 
 describe('MantoMarcacionesComponent integration', () => {
   it('se crea mediante Angular DI con su propio proveedor de DatePipe', async () => {
@@ -49,14 +49,14 @@ describe('Reporte de conformidad de marcaciones', () => {
     tipoEvento, ordenTrabajo: { id: 1 }, adjuntos
   });
 
-  it('descarga un Excel con la primera salida, refrigerio y una imagen de firma por jornal', async () => {
+  it('descarga un PDF A4 horizontal y recupera un solo adjunto de firma por jornal', async () => {
     const canvas = document.createElement('canvas');
     canvas.width = 30;
     canvas.height = 10;
     const png = await new Promise<Blob>(resolve => canvas.toBlob(blob => resolve(blob!), 'image/png'));
     spyOn(window, 'fetch').and.callFake(async () => new Response(png));
-    const api = jasmine.createSpyObj('ApiService', ['obtenerAdjuntoImagen']);
-    api.obtenerAdjuntoImagen.and.returnValue(of('https://example.test/firma.png'));
+    const api = jasmine.createSpyObj('ApiService', ['descargarAdjunto']);
+    api.descargarAdjunto.and.returnValue(of(png));
     const component = new MantoMarcacionesComponent(api, new DatePipe('en-US'));
     component.blockUI = jasmine.createSpyObj('BlockUI', ['start', 'stop']);
     component.columnasdinamicas = [{ fecha: '2026-11-26' }, { fecha: '2026-11-27' }];
@@ -66,24 +66,31 @@ describe('Reporte de conformidad de marcaciones', () => {
       marca(1, '2026-11-26T08:00:00', 0, [{ tipo: 1, adjuntoId: 99 }, { tipo: 3, adjuntoId: 24953 }])
     ];
     const descargar = spyOn(URL, 'createObjectURL').and.callThrough();
+    const mostrarMensaje = spyOn(component, 'showMessage');
     spyOn(HTMLAnchorElement.prototype, 'click');
 
     await component.descargarReporteConformidad(empleado);
 
-    expect(api.obtenerAdjuntoImagen).toHaveBeenCalledOnceWith(24953);
-    const libro = new Workbook();
-    await libro.xlsx.load(await (descargar.calls.mostRecent().args[0] as Blob).arrayBuffer());
-    const hoja = libro.getWorksheet('Conformidad')!;
-    expect(hoja.getRow(7).values).toEqual([
-      , 'FECHA', 'HORA DE INGRESO', 'HORA DE SALIDA', 'TOTAL DE HORAS',
-      'UBICACIÓN', 'N° DE ORDEN DE SERVICIO', 'OBSERVACIONES', 'FIRMA'
-    ]);
-    expect(hoja.getCell('C9').value).toEqual(new Date(Date.UTC(2026, 10, 26, 18)));
-    expect(hoja.getCell('D9').value).toEqual(new Date(Date.UTC(1899, 11, 30, 9)));
-    expect(hoja.getCell('D9').numFmt).toBe('[h]:mm:ss');
-    expect(hoja.getCell('D10').value).toBeNull();
-    expect(hoja.getCell('H10').master.address).toBe('H9');
-    expect(hoja.getImages().length).toBe(2);
+    expect(api.descargarAdjunto).toHaveBeenCalledOnceWith(24953);
+    expect(mostrarMensaje).toHaveBeenCalledOnceWith('Reporte de conformidad descargado', 'success');
+    const archivo = descargar.calls.mostRecent().args[0] as Blob;
+    expect(archivo.type).toBe('application/pdf');
+    const pdf = await archivo.text();
+    expect(pdf).toMatch(/^%PDF-/);
+    const medidas = pdf.match(/MediaBox \[0 0 ([\d.]+) ([\d.]+)\]/);
+    expect(Number(medidas?.[1])).toBeCloseTo(841.89);
+    expect(Number(medidas?.[2])).toBeCloseTo(595.28);
+    expect(pdf).toContain('/Subtype /Image');
+  });
+
+  it('resuelve una respuesta de adjunto que entrega el enlace como texto JSON', async () => {
+    const canvas = document.createElement('canvas');
+    const png = await new Promise<Blob>(resolve => canvas.toBlob(blob => resolve(blob!), 'image/png'));
+    const fetchImagen = spyOn(window, 'fetch').and.callFake(async () => new Response(png));
+    const url = 'https://example.test/firma.png';
+    const imagen = await leerImagenConformidad(new Blob([JSON.stringify(url)], { type: 'application/json' }));
+    expect(fetchImagen).toHaveBeenCalledOnceWith(url);
+    expect(imagen.base64).toMatch(/^data:image\/png;base64,/);
   });
 
   it('carga la foto de tipo 1 y omite la firma de tipo 3 en el detalle', async () => {
