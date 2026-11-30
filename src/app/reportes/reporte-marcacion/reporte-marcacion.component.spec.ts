@@ -413,3 +413,46 @@ describe('Tareo con turnos de Oficina y Cursos', () => {
     expect(component.calcularMinutosTareo({ eventosPorTipo: { 0: [entrada], 1: [salidaCurso] } })).toBeNull();
   });
 });
+
+describe('Traslado en el Reporte Tareo', () => {
+  it('exporta 24 HH cuando la salida informa 14 horas de traslado y el turno dura 10 horas sin descanso', async () => {
+    const component = new MantoMarcacionesComponent({} as any, new DatePipe('en-US'));
+    component.blockUI = jasmine.createSpyObj('BlockUI', ['start', 'stop']);
+    component.fechaInicial = component.fechaFinal = new Date(2026, 10, 28);
+    const marca = { personalId: 21, fechaJornal: '2026-11-28', minutosDescanso: 0, ordenTrabajo: { id: 1 } };
+    component.marcaciones = [
+      { ...marca, id: 1, fecha: '2026-11-28T09:00:00', tipoEvento: 0, minutosTraslado: 0 },
+      { ...marca, id: 2, fecha: '2026-11-28T19:00:00', tipoEvento: 1, minutosTraslado: 14 }
+    ];
+    component.procesarDatosParaReporte();
+    const descarga = spyOn(URL, 'createObjectURL').and.callThrough();
+    spyOn(HTMLAnchorElement.prototype, 'click');
+
+    await component.descargarReporteTareo();
+
+    const libro = new Workbook();
+    const archivo = descarga.calls.mostRecent().args[0] as Blob;
+    await libro.xlsx.load(await archivo.arrayBuffer());
+    const fila = libro.getWorksheet('Tareo')!.getRow(6);
+    expect(fila.getCell('H').value).toBe(24);
+    expect(fila.getCell('J').value).toBe(24);
+  });
+
+  it('acredita una vez el traslado informado en varios tramos y descuenta el descanso del tramo largo', () => {
+    const component = new MantoMarcacionesComponent({} as any, new DatePipe('en-US'));
+    const marca = { minutosTraslado: 14, minutosDescanso: 60 };
+    expect(component.calcularMinutosTareo({ eventosPorTipo: {
+      0: [
+        { ...marca, fecha: '2026-11-28T07:00:00' },
+        { ...marca, fecha: '2026-11-28T17:30:00' }
+      ],
+      1: [
+        { ...marca, fecha: '2026-11-28T17:00:00' },
+        { ...marca, fecha: '2026-11-28T18:30:00' }
+      ]
+    } })).toBe(24 * 60);
+    expect(component.calcularMinutosTareo({
+      datosSalida: { ...marca, fecha: '2026-11-28T17:00:00' }
+    })).toBeNull();
+  });
+});
