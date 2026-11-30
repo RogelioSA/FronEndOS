@@ -1119,22 +1119,15 @@ export class ReporteMarcacionComponent {
     this.blockUI.start('Generando reporte de conformidad...');
     try {
       const logo = await leerImagenConformidad('assets/logo-conformidad.jpg').catch(() => undefined);
-      const { libro, firmasNoDisponibles } = await crearReporteConformidad(
+      const { pdf, firmasNoDisponibles } = await crearReporteConformidad(
         { personal: empleado.personal, dni: empleado.dni, personalId: empleado.personalId, fechas, marcaciones },
-        async adjuntoId => {
-          const url = await firstValueFrom(this.apiService.obtenerAdjuntoImagen(adjuntoId));
-          if (typeof url !== 'string' || !url.trim()) throw new Error('El adjunto no tiene una URL');
-          return leerImagenConformidad(url.trim());
-        },
+        async adjuntoId => leerImagenConformidad(await firstValueFrom(this.apiService.descargarAdjunto(adjuntoId))),
         logo
       );
-      const buffer = await libro.xlsx.writeBuffer();
-      const url = URL.createObjectURL(new Blob([buffer], {
-        type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
-      }));
+      const url = URL.createObjectURL(pdf.output('blob'));
       const enlace = document.createElement('a');
       enlace.href = url;
-      enlace.download = `Conformidad_${empleado.dni}_${fechas[0]}_${fechas[fechas.length - 1]}.xlsx`;
+      enlace.download = `Conformidad_${empleado.dni}_${fechas[0]}_${fechas[fechas.length - 1]}.pdf`;
       enlace.click();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
       this.showMessage(firmasNoDisponibles
