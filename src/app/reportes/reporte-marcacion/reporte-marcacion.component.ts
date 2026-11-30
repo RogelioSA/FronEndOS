@@ -1966,14 +1966,21 @@ export class ReporteMarcacionComponent {
     agrupar(this.eventosTareoPorTipo(marcacion, 1, 'datosSalida'), 'salidas');
 
     let totalMinutos: number | null = null;
+    let horasTraslado = 0;
     for (const { entradas, salidas } of porOrden.values()) {
       const diferenciales = entradas.map((entrada, i) => salidas[i]
         ? this.calcularMinutosEntreMarcaciones(entrada, salidas[i]) : null);
       if (entradas.length === salidas.length && diferenciales.every(minutos => minutos !== null)) {
         totalMinutos = (totalMinutos ?? 0) + diferenciales.reduce((total, minutos) => total + minutos, 0);
+        for (const evento of [...entradas, ...salidas]) {
+          const horas = Number(evento.minutosTraslado ?? 0);
+          if (Number.isFinite(horas) && horas > horasTraslado) horasTraslado = horas;
+        }
       }
     }
-    return totalMinutos;
+    // El horario informa horas de traslado, aunque el campo se llame minutosTraslado.
+    // Se acredita una vez por jornal, porque puede repetirse en varias marcaciones.
+    return totalMinutos === null ? null : totalMinutos + horasTraslado * 60;
   }
 
   private calcularMinutosEntreMarcaciones(entrada: any, salida: any): number | null {
