@@ -7,6 +7,7 @@ import * as ExcelJS from 'exceljs';
 import * as XLSX from 'xlsx';
 import { jwtDecode } from 'jwt-decode';
 import { extraerListaHorariosAsignados } from '../../utils/orden-trabajo-horario.utils';
+import { crearReporteConformidad, leerImagenConformidad } from '../manto-marcaciones/reporte-conformidad';
 
 interface UsuarioToken {
   cUsuario?: string;
@@ -74,6 +75,8 @@ export class ReporteMarcacionComponent {
 
   private readonly ordenTrabajoOficinaId = 0;
   protected readonly restringirMarcacionesOficina: boolean = false;
+  readonly mostrarReporteConformidad: boolean = false;
+  descargandoConformidad = false;
   private readonly ordenTrabajoVacacionesId = 37;
   private readonly ordenTrabajoChileId = 53;
   private readonly codigosAusencia = new Set(['VAC', 'LIC', 'DM', 'DP']);
@@ -674,7 +677,11 @@ export class ReporteMarcacionComponent {
 
     this.marcacionOriginal = datos;
 
-    this.cargarImagenRostro(datos.adjuntoId);
+    const adjuntoFoto = Array.isArray(datos.adjuntos)
+      ? datos.adjuntos.find((adjunto: { tipo: number; adjuntoId: number } | null) =>
+        adjunto?.tipo === 1 && Number.isSafeInteger(adjunto.adjuntoId) && adjunto.adjuntoId > 0)?.adjuntoId
+      : datos.adjuntoId;
+    this.cargarImagenRostro(adjuntoFoto);
     this.editandoMarcacion = false;
     this.prepararDatosRegularizacion();
     this.mostrarModal = true;
@@ -969,12 +976,14 @@ export class ReporteMarcacionComponent {
     return String(claims.cUsuario ?? claims.unique_name ?? claims.name ?? '').trim();
   }
 
-  async cargarImagenRostro(adjuntoId: number) {
+  async cargarImagenRostro(adjuntoId?: number | null) {
     this.rostroUrl = null;
+    if (adjuntoId == null || !Number.isSafeInteger(adjuntoId) || adjuntoId <= 0) return;
+    const marcacion = this.marcacionOriginal;
 
     try {
       const imagenUrl = await firstValueFrom(this.apiService.obtenerAdjuntoImagen(adjuntoId));
-      this.rostroUrl = imagenUrl;
+      if (this.marcacionOriginal === marcacion) this.rostroUrl = imagenUrl;
     } catch (error) {
       console.error('❌ Error al cargar la imagen de rostro:', error);
     }
@@ -1089,9 +1098,55 @@ export class ReporteMarcacionComponent {
   }
 
   calcularColspan(): number {
-    const baseColumns = 2;
+    const baseColumns = this.mostrarReporteConformidad ? 3 : 2;
     const eventColumns = 3;
     return baseColumns + (this.columnasdinamicas.length * eventColumns);
+  }
+
+  async descargarReporteConformidad(empleado: EmpleadoReporte): Promise<void> {
+    if (!this.mostrarReporteConformidad || this.descargandoConformidad) return;
+    const fechas = this.columnasdinamicas.map(columna => String(columna.fecha).slice(0, 10));
+    const fechasConsultadas = new Set(fechas);
+    const marcaciones = this.marcaciones.filter(marca =>
+      marca.personalId === empleado.personalId && fechasConsultadas.has(marca.fechaJornal?.slice(0, 10))
+    );
+    if (!marcaciones.length) {
+      this.showMessage('No hay marcaciones para descargar la conformidad');
+      return;
+    }
+
+    this.descargandoConformidad = true;
+    this.blockUI.start('Generando reporte de conformidad...');
+    try {
+      const logo = await leerImagenConformidad('assets/logo-conformidad.jpg').catch(() => undefined);
+      const { libro, firmasNoDisponibles } = await crearReporteConformidad(
+        { personal: empleado.personal, dni: empleado.dni, personalId: empleado.personalId, fechas, marcaciones },
+        async adjuntoId => {
+          const url = await firstValueFrom(this.apiService.obtenerAdjuntoImagen(adjuntoId));
+          if (typeof url !== 'string' || !url.trim()) throw new Error('El adjunto no tiene una URL');
+          return leerImagenConformidad(url.trim());
+        },
+        logo
+      );
+      const buffer = await libro.xlsx.writeBuffer();
+      const url = URL.createObjectURL(new Blob([buffer], {
+        type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+      }));
+      const enlace = document.createElement('a');
+      enlace.href = url;
+      enlace.download = `Conformidad_${empleado.dni}_${fechas[0]}_${fechas[fechas.length - 1]}.xlsx`;
+      enlace.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      this.showMessage(firmasNoDisponibles
+        ? `Se descargó el reporte. No se pudieron cargar ${firmasNoDisponibles} firmas.`
+        : 'Reporte de conformidad descargado', firmasNoDisponibles ? 'error' : 'success');
+    } catch (error) {
+      console.error('Error al generar el reporte de conformidad:', error);
+      this.showMessage('No se pudo generar el reporte de conformidad');
+    } finally {
+      this.descargandoConformidad = false;
+      this.blockUI.stop();
+    }
   }
 
   /* ================= EXPORTAR A EXCEL (XLSX básico) ================= */

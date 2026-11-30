@@ -17,6 +17,8 @@ export interface RegistroAsistenciaRangeDate {
   longitud: number | null;
   adjuntoId: number | null;
   adjuntoUrl: string | null;
+  adjuntos?: { id: number; tipo: number; adjuntoId: number; adjuntoUrl?: string | null }[] | null;
+  observacion?: string | null;
   minutosDescanso: number;
   minutosTraslado: number;
   personal: {

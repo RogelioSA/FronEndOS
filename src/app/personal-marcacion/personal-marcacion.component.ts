@@ -1,4 +1,5 @@
 import { Component, ElementRef, OnInit, ViewChild } from '@angular/core';
+import { emparejarMarcaciones } from '../utils/tramos-asistencia';
 import { ApiService } from '../services/api.service';
 import { firstValueFrom } from 'rxjs';
 import { BlockUI, NgBlockUI } from 'ng-block-ui';
@@ -232,42 +233,23 @@ export class PersonalMarcacionComponent implements OnInit {
     }
 
     this.jornales = [...porJornal.entries()].sort(([a], [b]) => b.localeCompare(a)).map(([fecha, registros]) => {
-      const tramos: TramoJornal[] = [];
-      const otrosEventos: RegistroAsistencia[] = [];
-      const pendientesPorOrden = new Map<string, TramoJornal[]>();
-      registros.sort((a, b) => new Date(a.fecha).getTime() - new Date(b.fecha).getTime() || a.id - b.id);
-
-      for (const registro of registros) {
+      const tramos: TramoJornal[] = emparejarMarcaciones(registros, registro => {
         const relacion = registro.registroAsistenciaOrdenTrabajo;
         const cabecera = relacion?.ordenTrabajoCabecera ?? registro.ordenTrabajoCabecera;
-        const orden = cabecera?.nombre?.trim() || '—';
-        const claveOrden = String(relacion?.ordenTrabajoCabeceraId ?? cabecera?.id ?? orden);
-        const pendientes = pendientesPorOrden.get(claveOrden) ?? [];
-        if (registro.tipoEvento === 0) {
-          const tramo = { orden, entrada: registro, total: '—' };
-          tramos.push(tramo);
-          pendientes.push(tramo);
-          pendientesPorOrden.set(claveOrden, pendientes);
-        } else if (registro.tipoEvento === 1) {
-          const tramo = pendientes.shift();
-          if (tramo?.entrada) {
-            tramo.salida = registro;
-            tramo.total = this.formatearDuracion(tramo.entrada.fecha, registro.fecha);
-          } else {
-            tramos.push({ orden, salida: registro, total: '—' });
-          }
-        } else {
-          otrosEventos.push(registro);
-        }
-      }
+        return String(relacion?.ordenTrabajoCabeceraId ?? cabecera?.id ?? cabecera?.nombre?.trim() ?? '—');
+      }).map(({ entrada, salida, segundos }) => {
+        const registro = entrada ?? salida;
+        const cabecera = registro?.registroAsistenciaOrdenTrabajo?.ordenTrabajoCabecera ?? registro?.ordenTrabajoCabecera;
+        return { orden: cabecera?.nombre?.trim() || '—', entrada, salida, total: this.formatearDuracion(segundos) };
+      });
+      const otrosEventos = registros.filter(registro => registro.tipoEvento !== 0 && registro.tipoEvento !== 1)
+        .sort((a, b) => Date.parse(a.fecha) - Date.parse(b.fecha) || a.id - b.id);
       return { fecha, tramos, otrosEventos };
     });
   }
 
-  private formatearDuracion(entrada: string, salida: string): string {
-    const diferencia = new Date(salida).getTime() - new Date(entrada).getTime();
-    if (!Number.isFinite(diferencia) || diferencia < 0) return '—';
-    const segundos = Math.floor(diferencia / 1000) - (diferencia > 8 * 3600 * 1000 ? 3600 : 0);
+  private formatearDuracion(segundos: number | null): string {
+    if (segundos === null) return '—';
     const horas = Math.floor(segundos / 3600);
     const minutos = Math.floor(segundos / 60) % 60;
     const resto = segundos % 60;

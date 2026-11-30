@@ -86,8 +86,12 @@
                 <table class="table table-bordered table-hover" style="font-size: 12px;">
                     <thead class="table-dark" style="position: sticky; top: 0; z-index: 10;">
                         <tr>
-                            <th rowspan="2" class="align-middle text-center" style="min-width: 100px; position: sticky; left: 0; background-color: #212529; z-index: 11;">DNI</th>
-                            <th rowspan="2" class="align-middle text-center" style="min-width: 250px; position: sticky; left: 100px; background-color: #212529; z-index: 11;">PERSONAL</th>
+                            <th *ngIf="mostrarReporteConformidad" rowspan="2" scope="col" class="columna-conformidad align-middle text-center">
+                                <span class="visually-hidden">Reporte de conformidad</span>
+                                <i class="fa-solid fa-file-signature" aria-hidden="true"></i>
+                            </th>
+                            <th rowspan="2" class="align-middle text-center" [style.left.px]="mostrarReporteConformidad ? 48 : 0" style="min-width: 100px; position: sticky; background-color: #212529; z-index: 11;">DNI</th>
+                            <th rowspan="2" class="align-middle text-center" [style.left.px]="mostrarReporteConformidad ? 148 : 100" style="min-width: 250px; position: sticky; background-color: #212529; z-index: 11;">PERSONAL</th>
                             <th *ngFor="let col of columnasdinamicas; trackBy: trackByFecha" colspan="3" class="text-center"
                                 [ngClass]="{'table-info': col.diaSemana === 'SÁB', 'table-warning': col.diaSemana === 'DOM'}">
                                 <div><strong>{{ col.diaSemana }}</strong> {{ col.fechaDisplay }}</div>
@@ -110,10 +114,17 @@
                                 <td [attr.colspan]="calcularColspan()" class="fw-semibold">{{ grupo.orden }}</td>
                             </tr>
                             <tr *ngFor="let empleado of grupo.empleados; trackBy: trackByEmpleado">
-                                <td class="text-center align-middle" style="position: sticky; left: 0; background-color: white; font-weight: 500;">
+                                <td *ngIf="mostrarReporteConformidad" class="columna-conformidad text-center align-middle">
+                                    <button type="button" class="btn btn-sm btn-outline-primary"
+                                        [disabled]="descargandoConformidad" [attr.aria-label]="'Descargar reporte de conformidad de ' + empleado.personal"
+                                        title="Descargar reporte de conformidad" (click)="descargarReporteConformidad(empleado)">
+                                        <i class="fa-solid fa-file-signature" aria-hidden="true"></i>
+                                    </button>
+                                </td>
+                                <td class="text-center align-middle" [style.left.px]="mostrarReporteConformidad ? 48 : 0" style="position: sticky; background-color: white; font-weight: 500;">
                                     {{ empleado.dni }}
                                 </td>
-                                <td class="align-middle" style="position: sticky; left: 100px; background-color: white; font-weight: 500;">
+                                <td class="align-middle" [style.left.px]="mostrarReporteConformidad ? 148 : 100" style="position: sticky; background-color: white; font-weight: 500;">
                                     {{ empleado.personal }}
                                 </td>
 
