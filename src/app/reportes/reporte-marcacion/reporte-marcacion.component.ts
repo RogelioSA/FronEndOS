@@ -41,7 +41,12 @@ interface EmpleadoReporte {
 
 interface EmpleadoTareo extends EmpleadoReporte {
   fechasConCruceOrdenTrabajo: Set<string>;
-  minutosConcurrenciaPorFecha: Map<string, number | null>;
+}
+
+interface OrdenTareo {
+  id?: number;
+  descripcion: string;
+  nombre: string;
 }
 
 interface DetalleMarcacion {
@@ -1471,9 +1476,7 @@ export class ReporteMarcacionComponent {
 
           let horasTexto: string | number = '';
           if (marcacion?.datosEntrada || marcacion?.datosSalida) {
-            const minutosTrabajados = empleado.minutosConcurrenciaPorFecha.has(col.fecha)
-              ? empleado.minutosConcurrenciaPorFecha.get(col.fecha) ?? null
-              : this.calcularMinutosTareo(marcacion);
+            const minutosTrabajados = this.calcularMinutosTareo(marcacion);
             if (minutosTrabajados === null) {
               horasTexto = -1;
               celdasMarcacionIncompleta.push(8 + diaIndex * 3);
@@ -1487,7 +1490,7 @@ export class ReporteMarcacionComponent {
           const ordenServicio = ordenesDelDia
             .map(orden => orden.nombre || orden.descripcion)
             .filter(Boolean)
-            .join(' / ');
+            .join(', ');
 
           filaData.push(letra, horasTexto, ordenServicio);
         });
@@ -1677,150 +1680,23 @@ export class ReporteMarcacionComponent {
         unificado = {
           ...empleado,
           marcaciones: {},
-          fechasConCruceOrdenTrabajo: new Set<string>(),
-          minutosConcurrenciaPorFecha: new Map<string, number | null>()
+          fechasConCruceOrdenTrabajo: new Set<string>()
         };
         empleadosPorPersonal.set(empleado.personalId, unificado);
       }
 
       Object.entries(empleado.marcaciones).forEach(([fecha, marcacion]) => {
-        const marcacionSinOficina = this.descartarOficinaSiExisteOrdenTrabajo(marcacion);
-        if (this.obtenerClavesOrdenTrabajo(marcacionSinOficina).length > 1) {
-          unificado!.fechasConCruceOrdenTrabajo.add(fecha);
-        }
         const existente = unificado!.marcaciones[fecha];
-        if (existente) {
-          const ordenesExistentes = this.obtenerClavesOrdenTrabajo(existente);
-          const ordenesAdicionales = this.obtenerClavesOrdenTrabajo(marcacionSinOficina);
-          const ordenes = new Set([
-            ...ordenesExistentes,
-            ...ordenesAdicionales
-          ]);
-          if (ordenes.size > 1) {
-            unificado!.fechasConCruceOrdenTrabajo.add(fecha);
-            this.acumularMinutosConcurrencia(
-              unificado!,
-              fecha,
-              existente,
-              marcacionSinOficina,
-              ordenesAdicionales.some(orden => !ordenesExistentes.includes(orden))
-            );
-          }
-
-          const existenteTieneOt = ordenesExistentes.length > 0;
-          const adicionalTieneOt = ordenesAdicionales.length > 0;
-          if (!existenteTieneOt && adicionalTieneOt) {
-            // La marcación de OFICINA se descarta completamente: entrada,
-            // salida y diferencial deben proceder de la marcación con OT.
-            unificado!.marcaciones[fecha] = { ...marcacionSinOficina };
-          } else if (existenteTieneOt && !adicionalTieneOt) {
-            // Ya existe una marcación con OT para el jornal; no se mezcla con
-            // horas de una marcación posterior de OFICINA.
-            return;
-          } else {
-            unificado!.marcaciones[fecha] = this.combinarMarcacionesTareo(
-              existente,
-              marcacionSinOficina
-            );
-          }
-        } else {
-          unificado!.marcaciones[fecha] = { ...marcacionSinOficina };
+        const consolidada = existente ? this.combinarMarcacionesTareo(existente, marcacion) : marcacion;
+        unificado!.marcaciones[fecha] = consolidada;
+        const ordenes = this.obtenerOrdenesTareo(consolidada);
+        if (ordenes.filter(orden => orden.id != null).length > 1) {
+          unificado!.fechasConCruceOrdenTrabajo.add(fecha);
         }
       });
     });
 
     return Array.from(empleadosPorPersonal.values());
-  }
-
-  private acumularMinutosConcurrencia(
-    empleado: EmpleadoTareo,
-    fecha: string,
-    marcacionExistente: MarcacionPorDia,
-    marcacionAdicional: MarcacionPorDia,
-    esNuevaOrden: boolean
-  ): void {
-    const yaInicializado = empleado.minutosConcurrenciaPorFecha.has(fecha);
-    const acumulado = empleado.minutosConcurrenciaPorFecha.get(fecha);
-    let totalMinutos = acumulado ?? 0;
-    let cantidadCompletas = yaInicializado && acumulado !== null ? 1 : 0;
-
-    if (!yaInicializado) {
-      const minutosExistentes = this.calcularMinutosTareo(marcacionExistente);
-      if (minutosExistentes !== null) {
-        totalMinutos += minutosExistentes;
-        cantidadCompletas++;
-      }
-    }
-
-    if (esNuevaOrden) {
-      const minutosAdicionales = this.calcularMinutosTareo(marcacionAdicional);
-      if (minutosAdicionales !== null) {
-        totalMinutos += minutosAdicionales;
-        cantidadCompletas++;
-      }
-    }
-
-    // Una marcación incompleta se descarta de la suma. Si ninguna OT tiene
-    // ingreso y salida se conserva el indicador de marcación incompleta (-1).
-    empleado.minutosConcurrenciaPorFecha.set(
-      fecha,
-      cantidadCompletas > 0 ? totalMinutos : null
-    );
-  }
-
-  private obtenerClavesOrdenTrabajo(marcacion: MarcacionPorDia): string[] {
-    const datos = [
-      marcacion.datosEntrada,
-      marcacion.datosSalida,
-      marcacion.datosSalidaRefrigerio,
-      marcacion.datosEntradaRefrigerio,
-      marcacion.datosDesconocido
-    ].filter(Boolean);
-
-    return Array.from(new Set(
-      datos
-        .filter(dato => dato?.ordenTrabajo?.id != null)
-        .map(dato => String(dato.ordenTrabajo.id))
-    ));
-  }
-
-  private descartarOficinaSiExisteOrdenTrabajo(marcacion: MarcacionPorDia): MarcacionPorDia {
-    if (this.obtenerClavesOrdenTrabajo(marcacion).length === 0) {
-      return { ...marcacion };
-    }
-
-    const resultado = {
-      ...marcacion,
-      eventosPorTipo: Object.fromEntries(
-        Object.entries(marcacion.eventosPorTipo ?? {}).map(([tipo, eventos]) => [
-          tipo,
-          eventos.filter(evento => evento?.ordenTrabajo?.id != null)
-        ])
-      )
-    };
-    const tipos: Array<{
-      datos: keyof MarcacionPorDia;
-      hora: keyof MarcacionPorDia;
-    }> = [
-      { datos: 'datosEntrada', hora: 'entrada' },
-      { datos: 'datosSalida', hora: 'salida' },
-      { datos: 'datosSalidaRefrigerio', hora: 'salidaRefrigerio' },
-      { datos: 'datosEntradaRefrigerio', hora: 'entradaRefrigerio' },
-      { datos: 'datosDesconocido', hora: 'desconocido' }
-    ];
-
-    tipos.forEach(({ datos, hora }) => {
-      const detalle = marcacion[datos] as any;
-      if (detalle && detalle?.ordenTrabajo?.id == null) {
-        (resultado as any)[datos] = undefined;
-        (resultado as any)[hora] = undefined;
-      }
-    });
-
-    if (!resultado.datosEntrada) {
-      resultado.tardanza = false;
-    }
-    return resultado;
   }
 
   private combinarMarcacionesTareo(
@@ -1855,34 +1731,35 @@ export class ReporteMarcacionComponent {
       }
     });
 
-    const tiposEventos = new Set([
-      ...Object.keys(actual.eventosPorTipo ?? {}),
-      ...Object.keys(adicional.eventosPorTipo ?? {})
-    ]);
     combinado.eventosPorTipo = {};
-    tiposEventos.forEach(tipo => {
-      combinado.eventosPorTipo![Number(tipo)] = [
-        ...(actual.eventosPorTipo?.[Number(tipo)] ?? []),
-        ...(adicional.eventosPorTipo?.[Number(tipo)] ?? [])
-      ].sort((a, b) => new Date(a.fecha).getTime() - new Date(b.fecha).getTime());
+    [0, 1, 2, 3, 99].forEach((tipo, indice) => {
+      combinado.eventosPorTipo![tipo] = [
+        ...this.eventosTareoPorTipo(actual, tipo, tipos[indice].datos),
+        ...this.eventosTareoPorTipo(adicional, tipo, tipos[indice].datos)
+      ].sort((a, b) => Date.parse(a.fecha) - Date.parse(b.fecha));
     });
 
     combinado.tardanza = combinado.tardanza || adicional.tardanza;
     return combinado;
   }
 
-  private obtenerOrdenesTareo(marcacion: MarcacionPorDia): Array<{ descripcion: string; nombre: string }> {
+  private obtenerOrdenesTareo(marcacion: MarcacionPorDia): OrdenTareo[] {
     const eventos = Object.values(marcacion.eventosPorTipo ?? {}).flat();
-    const datos = eventos.length > 0 ? eventos : [this.obtenerDatosMarcacion(marcacion)].filter(Boolean);
-    const ordenes = new Map<string, { descripcion: string; nombre: string }>();
+    const datos = eventos.length > 0
+      ? eventos.sort((a, b) => Date.parse(a.fecha) - Date.parse(b.fecha))
+      : [marcacion.datosEntrada, marcacion.datosSalida, marcacion.datosDesconocido].filter(Boolean);
+    const ordenes = new Map<string, OrdenTareo>();
 
-    datos.forEach((dato: any) => {
-      const orden = dato?.ordenTrabajo;
-      if (!orden || orden.id == null) return;
-      const descripcion = String(orden.descripcion ?? orden.Descripcion ?? '').trim();
-      const nombre = String(orden.nombre ?? '').trim();
-      ordenes.set(String(orden.id), { descripcion, nombre });
-    });
+    for (const dato of datos) {
+      const orden = dato.ordenTrabajo;
+      if (orden?.id == null) {
+        ordenes.set('OFICINA', { descripcion: 'OFICINA', nombre: 'OFICINA' });
+      } else {
+        const descripcion = String(orden.descripcion ?? orden.Descripcion ?? '').trim();
+        const nombre = String(orden.nombre ?? '').trim();
+        ordenes.set(String(orden.id), { id: orden.id, descripcion, nombre });
+      }
+    }
 
     return Array.from(ordenes.values());
   }
@@ -1901,14 +1778,14 @@ export class ReporteMarcacionComponent {
   private obtenerLaborTareo(
     marcacion: MarcacionPorDia | undefined,
     codigoHorario: string | undefined,
-    ordenes: Array<{ descripcion: string; nombre: string }>
+    ordenes: OrdenTareo[]
   ): string {
     if (codigoHorario) return codigoHorario;
 
     const labores = ordenes
-      .map(orden => orden.descripcion.slice(0, 5))
+      .map(orden => orden.id == null ? 'OFI' : orden.descripcion.slice(0, 5))
       .filter(Boolean)
-      .join(' / ');
+      .join(', ');
 
     return labores || (this.esMarcacionOficina(marcacion) ? 'OFI' : '');
   }
@@ -2070,37 +1947,33 @@ export class ReporteMarcacionComponent {
     }
   }
 
-  /**
-   * Calcula los minutos de HH usando exclusivamente el par entrada/salida del
-   * mismo grupo (personal, fecha jornal, OS y OT). El agrupamiento se realiza
-   * en procesarDatosParaReporte antes de llegar a este método.
-   */
+  private eventosTareoPorTipo(marcacion: MarcacionPorDia, tipo: number, campo: keyof MarcacionPorDia): any[] {
+    const eventos = marcacion.eventosPorTipo?.[tipo];
+    return eventos?.length ? eventos : [marcacion[campo]].filter(Boolean);
+  }
+
   calcularMinutosTareo(marcacion: MarcacionPorDia): number | null {
-    const entradas = marcacion.eventosPorTipo?.[0] ?? [];
-    const salidas = marcacion.eventosPorTipo?.[1] ?? [];
-
-    if (entradas.length > 0 || salidas.length > 0) {
-      if (entradas.length !== salidas.length || entradas.length === 0) {
-        return null;
+    const porOrden = new Map<string, { entradas: any[]; salidas: any[] }>();
+    const agrupar = (eventos: any[], tipo: 'entradas' | 'salidas') => {
+      for (const evento of eventos) {
+        const clave = JSON.stringify([evento.ordenTrabajo?.id ?? null, evento.ordenServicio?.id ?? null]);
+        const grupo = porOrden.get(clave) ?? { entradas: [], salidas: [] };
+        grupo[tipo].push(evento);
+        porOrden.set(clave, grupo);
       }
+    };
+    agrupar(this.eventosTareoPorTipo(marcacion, 0, 'datosEntrada'), 'entradas');
+    agrupar(this.eventosTareoPorTipo(marcacion, 1, 'datosSalida'), 'salidas');
 
-      let totalMinutos = 0;
-      for (let indice = 0; indice < entradas.length; indice++) {
-        const minutosTurno = this.calcularMinutosEntreMarcaciones(entradas[indice], salidas[indice]);
-        if (minutosTurno === null) return null;
-        totalMinutos += minutosTurno;
+    let totalMinutos: number | null = null;
+    for (const { entradas, salidas } of porOrden.values()) {
+      const diferenciales = entradas.map((entrada, i) => salidas[i]
+        ? this.calcularMinutosEntreMarcaciones(entrada, salidas[i]) : null);
+      if (entradas.length === salidas.length && diferenciales.every(minutos => minutos !== null)) {
+        totalMinutos = (totalMinutos ?? 0) + diferenciales.reduce((total, minutos) => total + minutos, 0);
       }
-      return totalMinutos;
     }
-
-    const entrada = marcacion.datosEntrada;
-    const salida = marcacion.datosSalida;
-
-    if (!entrada?.fecha || !salida?.fecha) {
-      return null;
-    }
-
-    return this.calcularMinutosEntreMarcaciones(entrada, salida);
+    return totalMinutos;
   }
 
   private calcularMinutosEntreMarcaciones(entrada: any, salida: any): number | null {
@@ -2113,8 +1986,10 @@ export class ReporteMarcacionComponent {
       return null;
     }
 
-    const diferenciaMinutos = (fechaSalida - fechaEntrada) / (1000 * 60) - minutosDescanso;
-    return diferenciaMinutos >= 0 ? diferenciaMinutos : null;
+    const diferenciaMinutos = (fechaSalida - fechaEntrada) / (1000 * 60);
+    // Los turnos cortos no consumen el descanso configurado para una jornada completa.
+    const total = diferenciaMinutos > 8 * 60 ? diferenciaMinutos - minutosDescanso : diferenciaMinutos;
+    return total >= 0 ? total : null;
   }
 
   private minutosAHorasDecimales(minutos: number): number {
