@@ -370,3 +370,46 @@ describe('Reportes con horarios de la OT 53', () => {
     });
   }
 });
+
+describe('Tareo con turnos de Oficina y Cursos', () => {
+  it('suma turnos completos de distintas órdenes y muestra ambas labores en el Excel', async () => {
+    const component = new MantoMarcacionesComponent({} as any, new DatePipe('en-US'));
+    component.blockUI = jasmine.createSpyObj('BlockUI', ['start', 'stop']);
+    component.fechaInicial = component.fechaFinal = new Date(2026, 9, 27);
+    const curso = { id: 17, nombre: 'CAPA QUELLAVECO', descripcion: 'CURSOS QUELLAVECO' };
+    const servicio = { id: 20, codigoOrdenInterna: 'OSCONVEYOR' };
+    const marca = (id: number, hora: string, tipoEvento: number, ordenTrabajo: typeof curso | null) => ({
+      id, tipoEvento, ordenTrabajo, ordenServicio: ordenTrabajo ? servicio : null,
+      personalId: 15, fechaJornal: '2026-10-27', fecha: `2026-10-27T${hora}:00`, minutosDescanso: 60
+    });
+    component.marcaciones = [
+      marca(4, '18:11', 1, curso),
+      marca(3, '17:17', 0, curso),
+      marca(2, '10:42', 1, null),
+      marca(1, '10:09', 0, null)
+    ];
+    component.procesarDatosParaReporte();
+    const descargar = spyOn(URL, 'createObjectURL').and.callThrough();
+    spyOn(HTMLAnchorElement.prototype, 'click');
+
+    await component.descargarReporteTareo();
+
+    const archivo = descargar.calls.mostRecent().args[0] as Blob;
+    const libro = new Workbook();
+    await libro.xlsx.load(await archivo.arrayBuffer());
+    const fila = libro.getWorksheet('Tareo')!.getRow(6);
+    expect(fila.getCell('G').value).toBe('OFI, CURSO');
+    expect(fila.getCell('H').value).toBe(1.45);
+    expect(fila.getCell('I').value).toBe('OFICINA, CAPA QUELLAVECO');
+    expect(fila.getCell('J').value).toBe(1.45);
+  });
+
+  it('omite una orden incompleta de la suma y conserva el error si ninguna tiene un par', () => {
+    const component = new MantoMarcacionesComponent({} as any, new DatePipe('en-US'));
+    const entrada = { fecha: '2026-10-27T10:09:00', ordenTrabajo: null };
+    const salida = { fecha: '2026-10-27T10:42:00', ordenTrabajo: null };
+    const salidaCurso = { fecha: '2026-10-27T18:11:00', ordenTrabajo: { id: 17 } };
+    expect(component.calcularMinutosTareo({ eventosPorTipo: { 0: [entrada], 1: [salida, salidaCurso] } })).toBe(33);
+    expect(component.calcularMinutosTareo({ eventosPorTipo: { 0: [entrada], 1: [salidaCurso] } })).toBeNull();
+  });
+});
