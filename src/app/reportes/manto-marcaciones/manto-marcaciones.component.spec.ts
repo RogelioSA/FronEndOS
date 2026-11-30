@@ -54,9 +54,12 @@ describe('Reporte de conformidad de marcaciones', () => {
     canvas.width = 30;
     canvas.height = 10;
     const png = await new Promise<Blob>(resolve => canvas.toBlob(blob => resolve(blob!), 'image/png'));
-    spyOn(window, 'fetch').and.callFake(async () => new Response(png));
-    const api = jasmine.createSpyObj('ApiService', ['descargarAdjunto']);
-    api.descargarAdjunto.and.returnValue(of(png));
+    const urlFirma = 'https://example.test/firma.png';
+    const fetchImagen = spyOn(window, 'fetch').and.callFake(async entrada =>
+      entrada === urlFirma ? new Response(png) : new Response(null, { status: 404 })
+    );
+    const api = jasmine.createSpyObj('ApiService', ['obtenerAdjuntoImagen', 'descargarAdjunto']);
+    api.obtenerAdjuntoImagen.and.returnValue(of(` ${urlFirma}\n`));
     const component = new MantoMarcacionesComponent(api, new DatePipe('en-US'));
     component.blockUI = jasmine.createSpyObj('BlockUI', ['start', 'stop']);
     component.columnasdinamicas = [{ fecha: '2026-11-26' }, { fecha: '2026-11-27' }];
@@ -71,7 +74,9 @@ describe('Reporte de conformidad de marcaciones', () => {
 
     await component.descargarReporteConformidad(empleado);
 
-    expect(api.descargarAdjunto).toHaveBeenCalledOnceWith(24953);
+    expect(api.obtenerAdjuntoImagen).toHaveBeenCalledOnceWith(24953);
+    expect(api.descargarAdjunto).not.toHaveBeenCalled();
+    expect(fetchImagen).toHaveBeenCalledWith(urlFirma, { cache: 'no-store' });
     expect(mostrarMensaje).toHaveBeenCalledOnceWith('Reporte de conformidad descargado', 'success');
     const archivo = descargar.calls.mostRecent().args[0] as Blob;
     expect(archivo.type).toBe('application/pdf');
@@ -89,7 +94,7 @@ describe('Reporte de conformidad de marcaciones', () => {
     const fetchImagen = spyOn(window, 'fetch').and.callFake(async () => new Response(png));
     const url = 'https://example.test/firma.png';
     const imagen = await leerImagenConformidad(new Blob([JSON.stringify(url)], { type: 'application/json' }));
-    expect(fetchImagen).toHaveBeenCalledOnceWith(url);
+    expect(fetchImagen).toHaveBeenCalledOnceWith(url, { cache: 'no-store' });
     expect(imagen.base64).toMatch(/^data:image\/png;base64,/);
   });
 

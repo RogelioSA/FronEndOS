@@ -40,7 +40,8 @@ async function descargarImagen(ruta: string): Promise<Blob> {
   if (!/^https?:$/.test(enlace.protocol) && !/^data:image\//i.test(ruta)) {
     throw new Error('La URL del adjunto no es válida');
   }
-  const respuesta = await fetch(enlace.href);
+  // La vista previa puede haber guardado una respuesta sin CORS para el mismo enlace.
+  const respuesta = await fetch(enlace.href, { cache: 'no-store' });
   if (!respuesta.ok) throw new Error('No se pudo descargar la imagen');
   return respuesta.blob();
 }

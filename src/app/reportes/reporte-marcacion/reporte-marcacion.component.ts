@@ -1121,7 +1121,15 @@ export class ReporteMarcacionComponent {
       const logo = await leerImagenConformidad('assets/logo-conformidad.jpg').catch(() => undefined);
       const { pdf, firmasNoDisponibles } = await crearReporteConformidad(
         { personal: empleado.personal, dni: empleado.dni, personalId: empleado.personalId, fechas, marcaciones },
-        async adjuntoId => leerImagenConformidad(await firstValueFrom(this.apiService.descargarAdjunto(adjuntoId))),
+        async adjuntoId => {
+          try {
+            const url = await firstValueFrom(this.apiService.obtenerAdjuntoImagen(adjuntoId));
+            if (typeof url !== 'string') throw new Error('El adjunto no devolvió un enlace');
+            return await leerImagenConformidad(url.trim());
+          } catch {
+            return leerImagenConformidad(await firstValueFrom(this.apiService.descargarAdjunto(adjuntoId)));
+          }
+        },
         logo
       );
       const url = URL.createObjectURL(pdf.output('blob'));
