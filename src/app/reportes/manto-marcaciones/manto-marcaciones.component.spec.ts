@@ -2,9 +2,10 @@ import { CommonModule, DatePipe } from '@angular/common';
 import { TestBed } from '@angular/core/testing';
 import { of } from 'rxjs';
 
+import { RegistroAsistenciaRangeDate } from '../../models/registro-asistencia.model';
 import { ApiService } from '../../services/api.service';
 import { MantoMarcacionesComponent } from './manto-marcaciones.component';
-import { leerImagenConformidad } from './reporte-conformidad';
+import { crearVistaImpresionConformidad, leerImagenConformidad } from './reporte-conformidad';
 
 describe('MantoMarcacionesComponent integration', () => {
   it('se crea mediante Angular DI con su propio proveedor de DatePipe', async () => {
@@ -96,6 +97,27 @@ describe('Reporte de conformidad de marcaciones', () => {
     const imagen = await leerImagenConformidad(new Blob([JSON.stringify(url)], { type: 'application/json' }));
     expect(fetchImagen).toHaveBeenCalledOnceWith(url, { cache: 'no-store' });
     expect(imagen.base64).toMatch(/^data:image\/png;base64,/);
+  });
+
+  it('prepara la impresión A4 con una firma directa cuando solo se puede mostrar como imagen', () => {
+    const adjunto = { id: 1, tipo: 3, adjuntoId: 24953 };
+    const urlFirma = 'https://example.test/firma.png';
+    const documento = document.implementation.createHTMLDocument();
+    const imagenes = crearVistaImpresionConformidad(documento, {
+      ...empleado, fechas: ['2026-11-26'], marcaciones: [
+        marca(1, '2026-11-26T08:12:43', 0),
+        { ...marca(2, '2026-11-26T18:56:50', 1), registroAsistenciaAdjuntos: [adjunto] },
+        { ...marca(3, '2026-11-26T19:00:00', 1), registroAsistenciaAdjuntos: [adjunto] }
+      ] as RegistroAsistenciaRangeDate[]
+    }, new Map([[24953, urlFirma]]));
+
+    expect(documento.head.textContent).toContain('A4 landscape');
+    expect(documento.body.textContent).toContain('09:44:07');
+    expect(documento.body.textContent).not.toContain('Firma no disponible');
+    expect(imagenes.length).toBe(1);
+    expect(imagenes[0].getAttribute('src')).toBe(urlFirma);
+    expect(imagenes[0].hasAttribute('crossorigin')).toBeFalse();
+    expect((imagenes[0].parentElement as HTMLTableCellElement).rowSpan).toBe(2);
   });
 
   it('carga la foto de tipo 1 y omite la firma de tipo 3 en el detalle', async () => {

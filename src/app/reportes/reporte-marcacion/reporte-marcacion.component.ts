@@ -7,7 +7,7 @@ import * as ExcelJS from 'exceljs';
 import * as XLSX from 'xlsx';
 import { jwtDecode } from 'jwt-decode';
 import { extraerListaHorariosAsignados } from '../../utils/orden-trabajo-horario.utils';
-import { crearReporteConformidad, leerImagenConformidad } from '../manto-marcaciones/reporte-conformidad';
+import { crearReporteConformidad, imprimirReporteConformidad, leerImagenConformidad } from '../manto-marcaciones/reporte-conformidad';
 
 interface UsuarioToken {
   cUsuario?: string;
@@ -1119,19 +1119,44 @@ export class ReporteMarcacionComponent {
     this.blockUI.start('Generando reporte de conformidad...');
     try {
       const logo = await leerImagenConformidad('assets/logo-conformidad.jpg').catch(() => undefined);
-      const { pdf, firmasNoDisponibles } = await crearReporteConformidad(
-        { personal: empleado.personal, dni: empleado.dni, personalId: empleado.personalId, fechas, marcaciones },
-        async adjuntoId => {
+      const datos = { personal: empleado.personal, dni: empleado.dni, personalId: empleado.personalId, fechas, marcaciones };
+      const imagenesFirma = new Map<number, string>();
+      let requiereImpresion = false;
+      const { pdf, firmasNoDisponibles } = await crearReporteConformidad(datos, async adjuntoId => {
+        let urlFirma = '';
+        let imagen;
+        try {
+          const url = await firstValueFrom(this.apiService.obtenerAdjuntoImagen(adjuntoId));
+          if (typeof url !== 'string') throw new Error('El adjunto no devolvió un enlace');
+          urlFirma = url.trim();
+          imagen = await leerImagenConformidad(urlFirma);
+        } catch {
           try {
-            const url = await firstValueFrom(this.apiService.obtenerAdjuntoImagen(adjuntoId));
-            if (typeof url !== 'string') throw new Error('El adjunto no devolvió un enlace');
-            return await leerImagenConformidad(url.trim());
-          } catch {
-            return leerImagenConformidad(await firstValueFrom(this.apiService.descargarAdjunto(adjuntoId)));
+            imagen = await leerImagenConformidad(await firstValueFrom(this.apiService.descargarAdjunto(adjuntoId)));
+          } catch (error) {
+            if (/^https?:\/\//i.test(urlFirma)) {
+              // Un <img> puede mostrar la firma aunque el servidor restrinja la lectura de sus píxeles.
+              const vista = new Image();
+              vista.src = urlFirma;
+              try {
+                await vista.decode();
+                imagenesFirma.set(adjuntoId, urlFirma);
+                requiereImpresion = true;
+              } catch {
+                // La imagen tampoco se puede mostrar en el navegador.
+              }
+            }
+            throw error;
           }
-        },
-        logo
-      );
+        }
+        imagenesFirma.set(adjuntoId, imagen.base64);
+        return imagen;
+      }, logo);
+      if (requiereImpresion) {
+        this.showMessage('Selecciona Guardar como PDF en la ventana de impresión.', 'success');
+        await imprimirReporteConformidad(datos, imagenesFirma, logo);
+        return;
+      }
       const url = URL.createObjectURL(pdf.output('blob'));
       const enlace = document.createElement('a');
       enlace.href = url;

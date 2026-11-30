@@ -81,6 +81,34 @@ function formatearDuracion(segundos: number | null): string {
     .map(valor => String(valor).padStart(2, '0')).join(':');
 }
 
+function prepararJornales(datos: DatosConformidad) {
+  const porFecha = new Map(datos.fechas.map(fecha => [fecha, [] as RegistroAsistenciaRangeDate[]]));
+  for (const registro of datos.marcaciones) {
+    porFecha.get(registro.fechaJornal?.slice(0, 10))?.push(registro);
+  }
+
+  return [...porFecha].map(([fecha, registros]) => {
+    const tramos = emparejarMarcaciones(registros, registro =>
+      String(registro.ordenTrabajo?.id ?? registro.ordenTrabajo?.nombre ?? 'OFICINA')
+    );
+
+    const adjunto = registros.flatMap(registro => [...(registro.adjuntos ?? []), ...(registro.registroAsistenciaAdjuntos ?? [])]).find(
+      firma => firma?.tipo === 3 && Number.isSafeInteger(firma.adjuntoId) && firma.adjuntoId > 0
+    );
+    const filas = (tramos.length ? tramos : [{ segundos: null }]).map(({ entrada, salida, segundos }) => {
+      const marcas = [entrada, salida].filter(marca => marca !== undefined);
+      const unir = (valores: (string | null | undefined)[]) => [...new Set(valores.filter(Boolean))].join('\n');
+      return [
+        horaMarcacion(entrada, fecha), horaMarcacion(salida, fecha), formatearDuracion(segundos),
+        unir(marcas.map(marca => marca.ordenTrabajo?.descripcion)),
+        unir(marcas.map(marca => marca.ordenTrabajo?.nombre)),
+        unir(marcas.map(marca => marca.observacion))
+      ];
+    });
+    return { fecha, adjunto, filas, trabajado: tramos.some(tramo => tramo.segundos !== null) };
+  });
+}
+
 export async function crearReporteConformidad(
   datos: DatosConformidad,
   cargarFirma: (adjuntoId: number) => Promise<ImagenConformidad>,
@@ -91,11 +119,6 @@ export async function crearReporteConformidad(
   pdf.setLineWidth(.2);
   const [primeraFecha] = datos.fechas;
   const ultimaFecha = datos.fechas[datos.fechas.length - 1];
-  const porFecha = new Map(datos.fechas.map(fecha => [fecha, [] as RegistroAsistenciaRangeDate[]]));
-  for (const registro of datos.marcaciones) {
-    porFecha.get(registro.fechaJornal?.slice(0, 10))?.push(registro);
-  }
-
   const firmas = new Map<number, Promise<ImagenConformidad | null>>();
   let firmasNoDisponibles = 0;
   let diasTrabajados = 0;
@@ -148,15 +171,8 @@ export async function crearReporteConformidad(
   };
   dibujarCabecera();
 
-  for (const [fecha, registros] of porFecha) {
-    const tramos = emparejarMarcaciones(registros, registro =>
-      String(registro.ordenTrabajo?.id ?? registro.ordenTrabajo?.nombre ?? 'OFICINA')
-    );
-    if (tramos.some(tramo => tramo.segundos !== null)) diasTrabajados++;
-
-    const adjunto = registros.flatMap(registro => registro.adjuntos ?? []).find(
-      firma => firma?.tipo === 3 && Number.isSafeInteger(firma.adjuntoId) && firma.adjuntoId > 0
-    );
+  for (const { fecha, adjunto, filas: columnas, trabajado } of prepararJornales(datos)) {
+    if (trabajado) diasTrabajados++;
     let imagen: ImagenConformidad | null = null;
     if (adjunto) {
       let pendiente = firmas.get(adjunto.adjuntoId);
@@ -168,19 +184,12 @@ export async function crearReporteConformidad(
       if (!imagen) firmasNoDisponibles++;
     }
 
-    const filas = (tramos.length ? tramos : [{ segundos: null }]).map(({ entrada, salida, segundos }) => {
-      const marcas = [entrada, salida].filter(marca => marca !== undefined);
-      const unir = (valores: (string | null | undefined)[]) => [...new Set(valores.filter(Boolean))].join('\n');
-      const columnas = [
-        horaMarcacion(entrada, fecha), horaMarcacion(salida, fecha), formatearDuracion(segundos),
-        unir(marcas.map(marca => marca.ordenTrabajo?.descripcion)),
-        unir(marcas.map(marca => marca.ordenTrabajo?.nombre)),
-        unir(marcas.map(marca => marca.observacion))
-      ].map((contenido, i) => {
+    const filas = columnas.map(valores => {
+      const lineasCelda = valores.map((contenido, i) => {
         const lineas: string[] = pdf.splitTextToSize(contenido, ANCHOS[i + 1] - 4);
         return lineas.length > 31 ? [...lineas.slice(0, 30), '…'] : lineas;
       });
-      return { columnas, alto: Math.max(8, ...columnas.map(lineas => lineas.length * ALTO_LINEA + 3)) };
+      return { columnas: lineasCelda, alto: Math.max(8, ...lineasCelda.map(lineas => lineas.length * ALTO_LINEA + 3)) };
     });
 
     const altoJornal = filas.reduce((suma, fila) => suma + fila.alto, 0);
@@ -220,4 +229,111 @@ export async function crearReporteConformidad(
   pdf.text('Controlado por: ____________________', 105, y + 8);
   pdf.text('El trabajador: ____________________', 215, y + 8);
   return { pdf, firmasNoDisponibles };
+}
+
+export function crearVistaImpresionConformidad(
+  documento: Document,
+  datos: DatosConformidad,
+  firmas: ReadonlyMap<number, string>,
+  logo?: ImagenConformidad
+): HTMLImageElement[] {
+  documento.title = 'Conformidad_' + datos.dni;
+  const estilo = documento.createElement('style');
+  estilo.textContent = `
+    @page { size: A4 landscape; margin: 10mm; }
+    body { margin: 0; font: 9pt Arial, sans-serif; color: #182638; }
+    header, footer { display: flex; align-items: center; justify-content: space-between; gap: 5mm; }
+    header img { width: 55mm; max-height: 16mm; object-fit: contain; }
+    h1 { margin: 0; font-size: 14pt; }
+    table { border-collapse: collapse; table-layout: fixed; width: 100%; }
+    thead { display: table-header-group; }
+    tbody { break-inside: avoid; }
+    th, td { border: .2mm solid #324258; padding: 1.5mm; text-align: center;
+      white-space: pre-line; overflow-wrap: anywhere; }
+    th { background: #ebf2f7; print-color-adjust: exact; }
+    td img { display: block; margin: auto; width: 100%; height: 19mm; object-fit: contain; }
+    footer { break-inside: avoid; margin-top: 4mm; }
+  `;
+  documento.head.append(estilo);
+
+  const texto = (contenedor: HTMLElement, etiqueta: string, contenido: string) => {
+    const nodo = documento.createElement(etiqueta);
+    nodo.textContent = contenido;
+    contenedor.append(nodo);
+  };
+  const imagenes: HTMLImageElement[] = [];
+  const agregarImagen = (contenedor: HTMLElement, url: string, alt: string) => {
+    const imagen = documento.createElement('img');
+    imagen.alt = alt;
+    imagen.src = url;
+    contenedor.append(imagen);
+    imagenes.push(imagen);
+  };
+  const cabecera = documento.createElement('header');
+  if (logo) agregarImagen(cabecera, logo.base64, 'Conveyor Belt Technology');
+  texto(cabecera, 'h1', 'REPORTE DE CONFORMIDAD DE ASISTENCIA');
+  texto(cabecera, 'span', 'RUC: 20454826699');
+  documento.body.append(cabecera);
+  texto(documento.body, 'p', `${datos.personal} · DNI: ${datos.dni} · N° ${datos.personalId}`);
+  texto(documento.body, 'p', `Período: ${formatearFecha(datos.fechas[0])} al ${formatearFecha(datos.fechas[datos.fechas.length - 1])}`);
+
+  const tabla = documento.createElement('table');
+  const columnas = documento.createElement('colgroup');
+  for (const ancho of ANCHOS) {
+    const col = documento.createElement('col');
+    col.style.width = `${ancho / 277 * 100}%`;
+    columnas.append(col);
+  }
+  tabla.append(columnas);
+  const encabezado = tabla.createTHead().insertRow();
+  TITULOS.forEach(titulo => texto(encabezado, 'th', titulo));
+  const jornales = prepararJornales(datos);
+  for (const { fecha, filas, adjunto } of jornales) {
+    const grupo = tabla.createTBody();
+    filas.forEach((columnas, indice) => {
+      const fila = grupo.insertRow();
+      if (indice === 0) {
+        const dia = fila.insertCell();
+        dia.rowSpan = filas.length;
+        dia.textContent = formatearFecha(fecha);
+      }
+      columnas.forEach(valor => texto(fila, 'td', valor));
+      if (indice === 0) {
+        const celdaFirma = fila.insertCell();
+        celdaFirma.rowSpan = filas.length;
+        const url = adjunto && firmas.get(adjunto.adjuntoId);
+        if (url) agregarImagen(celdaFirma, url, 'Firma de conformidad');
+        else if (adjunto) celdaFirma.textContent = 'Firma no disponible';
+      }
+    });
+  }
+  documento.body.append(tabla);
+  const pie = documento.createElement('footer');
+  texto(pie, 'span', `Días trabajados: ${jornales.filter(jornal => jornal.trabajado).length}`);
+  texto(pie, 'span', 'Controlado por: ____________________');
+  texto(pie, 'span', 'El trabajador: ____________________');
+  documento.body.append(pie);
+  return imagenes;
+}
+
+export async function imprimirReporteConformidad(
+  datos: DatosConformidad,
+  firmas: ReadonlyMap<number, string>,
+  logo?: ImagenConformidad
+): Promise<void> {
+  const marco = document.createElement('iframe');
+  marco.title = 'Impresión del reporte de conformidad';
+  marco.style.cssText = 'position:fixed;width:1px;height:1px;left:-10000px;border:0';
+  document.body.append(marco);
+  try {
+    const ventana = marco.contentWindow;
+    if (!ventana) throw new Error('No se pudo iniciar la impresión');
+    const imagenes = crearVistaImpresionConformidad(ventana.document, datos, firmas, logo);
+    await Promise.all(imagenes.map(imagen => imagen.decode()));
+    ventana.addEventListener('afterprint', () => marco.remove(), { once: true });
+    ventana.print();
+  } catch (error) {
+    marco.remove();
+    throw error;
+  }
 }
