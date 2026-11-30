@@ -1998,7 +1998,8 @@ export class ApiService{
 
   descargarAdjunto(adjuntoId: number): Observable<Blob> {
     const url = `${this.baseUrl}/general/Adjunto/download/${adjuntoId}`;
-    return this.https.get(url, { headers: this.getHeaders(), responseType: 'blob' });
+    const headers = this.getHeaders().set('Accept', 'image/*, application/octet-stream;q=0.9, */*;q=0.1');
+    return this.https.get(url, { headers, responseType: 'blob' });
   }
 
   //registro asistencia
