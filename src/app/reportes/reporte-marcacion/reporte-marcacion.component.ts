@@ -7,6 +7,7 @@ import * as ExcelJS from 'exceljs';
 import * as XLSX from 'xlsx';
 import { jwtDecode } from 'jwt-decode';
 import { extraerListaHorariosAsignados } from '../../utils/orden-trabajo-horario.utils';
+import { emparejarMarcaciones } from '../../utils/tramos-asistencia';
 import { crearReporteConformidad, imprimirReporteConformidad, leerImagenConformidad } from '../manto-marcaciones/reporte-conformidad';
 
 interface UsuarioToken {
@@ -1968,9 +1969,14 @@ export class ReporteMarcacionComponent {
     let totalMinutos: number | null = null;
     let horasTraslado = 0;
     for (const { entradas, salidas } of porOrden.values()) {
-      const diferenciales = entradas.map((entrada, i) => salidas[i]
-        ? this.calcularMinutosEntreMarcaciones(entrada, salidas[i]) : null);
-      if (entradas.length === salidas.length && diferenciales.every(minutos => minutos !== null)) {
+      if (entradas.length !== salidas.length) continue;
+      const tramos = emparejarMarcaciones([
+        ...entradas.map(entrada => ({ ...entrada, tipoEvento: 0 })),
+        ...salidas.map(salida => ({ ...salida, tipoEvento: 1 }))
+      ], () => '', true);
+      const diferenciales = tramos.map(({ entrada, salida, fechaSalidaEfectiva }) => entrada && salida
+        ? this.calcularMinutosEntreMarcaciones(entrada, salida, fechaSalidaEfectiva) : null);
+      if (diferenciales.every(minutos => minutos !== null)) {
         totalMinutos = (totalMinutos ?? 0) + diferenciales.reduce((total, minutos) => total + minutos, 0);
         for (const evento of [...entradas, ...salidas]) {
           const horas = Number(evento.minutosTraslado ?? 0);
@@ -1983,9 +1989,9 @@ export class ReporteMarcacionComponent {
     return totalMinutos === null ? null : totalMinutos + horasTraslado * 60;
   }
 
-  private calcularMinutosEntreMarcaciones(entrada: any, salida: any): number | null {
+  private calcularMinutosEntreMarcaciones(entrada: any, salida: any, fechaSalidaEfectiva?: Date): number | null {
     const fechaEntrada = new Date(entrada.fecha).getTime();
-    const fechaSalida = new Date(salida.fecha).getTime();
+    const fechaSalida = fechaSalidaEfectiva?.getTime() ?? new Date(salida.fecha).getTime();
     const minutosDescanso = Number(entrada.minutosDescanso ?? salida.minutosDescanso ?? 0);
 
     if (!Number.isFinite(fechaEntrada) || !Number.isFinite(fechaSalida) ||
