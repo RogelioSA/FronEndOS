@@ -120,6 +120,24 @@ describe('Reporte de conformidad de marcaciones', () => {
     expect((imagenes[0].parentElement as HTMLTableCellElement).rowSpan).toBe(2);
   });
 
+  it('agrupa entrada y salida nocturnas en una fila y muestra la fecha efectiva de salida', () => {
+    const documento = document.implementation.createHTMLDocument();
+    const marcaciones = [
+      marca(2, '2026-11-26T06:30:00', 1),
+      marca(1, '2026-11-26T20:00:54', 0),
+      { ...marca(3, '2026-11-26T05:30:00', 1), ordenTrabajo: { id: 2 } }
+    ] as RegistroAsistenciaRangeDate[];
+    crearVistaImpresionConformidad(documento, {
+      ...empleado, fechas: ['2026-11-26'], marcaciones
+    }, new Map());
+
+    const filas = documento.querySelectorAll('tbody tr');
+    expect(filas.length).toBe(2);
+    expect(Array.from(filas[1].querySelectorAll('td')).slice(0, 3).map(celda => celda.textContent))
+      .toEqual(['20:00:54', '27/11/2026\n06:30:00', '09:29:06']);
+    expect(marcaciones[0].fecha).toBe('2026-11-26T06:30:00');
+  });
+
   it('carga la foto de tipo 1 y omite la firma de tipo 3 en el detalle', async () => {
     const api = jasmine.createSpyObj('ApiService', ['obtenerAdjuntoImagen']);
     api.obtenerAdjuntoImagen.and.returnValue(of('https://example.test/foto.png'));

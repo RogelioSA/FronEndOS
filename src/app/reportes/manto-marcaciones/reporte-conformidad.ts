@@ -66,9 +66,9 @@ function formatearFecha(fecha: string): string {
   return fecha.split('-').reverse().join('/');
 }
 
-function horaMarcacion(marca: RegistroAsistenciaRangeDate | undefined, jornal: string): string {
+function horaMarcacion(marca: RegistroAsistenciaRangeDate | undefined, jornal: string, fechaEfectiva?: Date): string {
   if (!marca) return '';
-  const fecha = new Date(marca.fecha);
+  const fecha = fechaEfectiva ?? new Date(marca.fecha);
   if (!Number.isFinite(fecha.getTime())) return '';
   const dia = fecha.toLocaleDateString('es-PE', { day: '2-digit', month: '2-digit', year: 'numeric' });
   const hora = fecha.toLocaleTimeString('es-PE', { hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' });
@@ -89,17 +89,18 @@ function prepararJornales(datos: DatosConformidad) {
 
   return [...porFecha].map(([fecha, registros]) => {
     const tramos = emparejarMarcaciones(registros, registro =>
-      String(registro.ordenTrabajo?.id ?? registro.ordenTrabajo?.nombre ?? 'OFICINA')
+      String(registro.ordenTrabajo?.id ?? registro.ordenTrabajo?.nombre ?? 'OFICINA'),
+      true
     );
 
     const adjunto = registros.flatMap(registro => [...(registro.adjuntos ?? []), ...(registro.registroAsistenciaAdjuntos ?? [])]).find(
       firma => firma?.tipo === 3 && Number.isSafeInteger(firma.adjuntoId) && firma.adjuntoId > 0
     );
-    const filas = (tramos.length ? tramos : [{ segundos: null }]).map(({ entrada, salida, segundos }) => {
+    const filas = (tramos.length ? tramos : [{ segundos: null }]).map(({ entrada, salida, segundos, fechaSalidaEfectiva }) => {
       const marcas = [entrada, salida].filter(marca => marca !== undefined);
       const unir = (valores: (string | null | undefined)[]) => [...new Set(valores.filter(Boolean))].join('\n');
       return [
-        horaMarcacion(entrada, fecha), horaMarcacion(salida, fecha), formatearDuracion(segundos),
+        horaMarcacion(entrada, fecha), horaMarcacion(salida, fecha, fechaSalidaEfectiva), formatearDuracion(segundos),
         unir(marcas.map(marca => marca.ordenTrabajo?.descripcion)),
         unir(marcas.map(marca => marca.ordenTrabajo?.nombre)),
         unir(marcas.map(marca => marca.observacion))
@@ -161,7 +162,7 @@ export async function crearReporteConformidad(
       x += ANCHOS[i];
     }
     pdf.setFont('helvetica', 'normal');
-    pdf.setFontSize(8);
+    pdf.setFontSize(7);
   };
 
   const nuevaPagina = () => {
@@ -225,6 +226,7 @@ export async function crearReporteConformidad(
   }
 
   if (y + 12 > LIMITE_TABLA) nuevaPagina();
+  pdf.setFontSize(8);
   pdf.text(`Días trabajados: ${diasTrabajados}`, MARGEN, y + 8);
   pdf.text('Controlado por: ____________________', 105, y + 8);
   pdf.text('El trabajador: ____________________', 215, y + 8);
@@ -251,6 +253,7 @@ export function crearVistaImpresionConformidad(
     th, td { border: .2mm solid #324258; padding: 1.5mm; text-align: center;
       white-space: pre-line; overflow-wrap: anywhere; }
     th { background: #ebf2f7; print-color-adjust: exact; }
+    td { font-size: 8pt; }
     td img { display: block; margin: auto; width: 100%; height: 19mm; object-fit: contain; }
     footer { break-inside: avoid; margin-top: 4mm; }
   `;
