@@ -456,3 +456,37 @@ describe('Traslado en el Reporte Tareo', () => {
     })).toBeNull();
   });
 });
+
+describe('Tareo de turnos nocturnos', () => {
+  it('exporta los tres jornales nocturnos con horas y conserva el -1 para una entrada sin salida', async () => {
+    const component = new MantoMarcacionesComponent({} as any, new DatePipe('en-US'));
+    component.blockUI = jasmine.createSpyObj('BlockUI', ['start', 'stop']);
+    component.fechaInicial = new Date(2026, 10, 27);
+    component.fechaFinal = new Date(2026, 10, 30);
+    const turnos = [
+      ['2026-11-27', '17:20', '08:20'],
+      ['2026-11-28', '17:20', '08:20'],
+      ['2026-11-29', '20:00', '06:30']
+    ];
+    const marca = { personalId: 21, minutosDescanso: 60, ordenTrabajo: { id: 1 } };
+    component.marcaciones = turnos.flatMap(([dia, entrada, salida], i) => [
+      { ...marca, id: i * 2 + 1, fechaJornal: dia, fecha: `${dia}T${entrada}:00`, tipoEvento: 0 },
+      { ...marca, id: i * 2 + 2, fechaJornal: dia, fecha: `${dia}T${salida}:00`, tipoEvento: 1 }
+    ]);
+    component.marcaciones.push({
+      ...marca, id: 7, fechaJornal: '2026-11-30', fecha: '2026-11-30T20:00:00', tipoEvento: 0
+    });
+    component.procesarDatosParaReporte();
+    const descargar = spyOn(URL, 'createObjectURL').and.callThrough();
+    spyOn(HTMLAnchorElement.prototype, 'click');
+
+    await component.descargarReporteTareo();
+
+    const libro = new Workbook();
+    const archivo = descargar.calls.mostRecent().args[0] as Blob;
+    await libro.xlsx.load(await archivo.arrayBuffer());
+    const fila = libro.getWorksheet('Tareo')!.getRow(6);
+    expect(['H', 'K', 'N', 'Q', 'S'].map(columna => fila.getCell(columna).value))
+      .toEqual([14, 14, 9.5, -1, 37.5]);
+  });
+});
