@@ -50,7 +50,7 @@ describe('Reporte de conformidad de marcaciones', () => {
     tipoEvento, ordenTrabajo: { id: 1 }, adjuntos
   });
 
-  it('descarga un PDF A4 horizontal y recupera un solo adjunto de firma por jornal', async () => {
+  it('descarga un PDF A4 vertical y recupera un solo adjunto de firma por jornal', async () => {
     const canvas = document.createElement('canvas');
     canvas.width = 30;
     canvas.height = 10;
@@ -84,8 +84,8 @@ describe('Reporte de conformidad de marcaciones', () => {
     const pdf = await archivo.text();
     expect(pdf).toMatch(/^%PDF-/);
     const medidas = pdf.match(/MediaBox \[0 0 ([\d.]+) ([\d.]+)\]/);
-    expect(Number(medidas?.[1])).toBeCloseTo(841.89);
-    expect(Number(medidas?.[2])).toBeCloseTo(595.28);
+    expect(Number(medidas?.[1])).toBeCloseTo(595.28);
+    expect(Number(medidas?.[2])).toBeCloseTo(841.89);
     expect(pdf).toContain('/Subtype /Image');
   });
 
@@ -104,20 +104,25 @@ describe('Reporte de conformidad de marcaciones', () => {
     const urlFirma = 'https://example.test/firma.png';
     const documento = document.implementation.createHTMLDocument();
     const imagenes = crearVistaImpresionConformidad(documento, {
-      ...empleado, fechas: ['2026-11-26'], marcaciones: [
+      ...empleado, fechas: ['2026-11-26', '2026-11-27'], marcaciones: [
         marca(1, '2026-11-26T08:12:43', 0),
         { ...marca(2, '2026-11-26T18:56:50', 1), registroAsistenciaAdjuntos: [adjunto] },
-        { ...marca(3, '2026-11-26T19:00:00', 1), registroAsistenciaAdjuntos: [adjunto] }
+        { ...marca(3, '2026-11-26T19:00:00', 1), registroAsistenciaAdjuntos: [adjunto] },
+        { ...marca(4, '2026-11-27T07:00:00', 0), fechaJornal: '2026-11-27' }
       ] as RegistroAsistenciaRangeDate[]
     }, new Map([[24953, urlFirma]]));
 
-    expect(documento.head.textContent).toContain('A4 landscape');
+    expect(documento.head.textContent).toContain('A4 portrait; margin: 5mm');
     expect(documento.body.textContent).toContain('09:44:07');
+    expect(documento.body.textContent).not.toContain('19:00:00');
+    expect(documento.body.textContent).not.toContain('07:00:00');
+    expect(documento.querySelectorAll('tbody tr').length).toBe(1);
+    expect(documento.querySelector('footer')?.textContent).toContain('Días trabajados: 1');
     expect(documento.body.textContent).not.toContain('Firma no disponible');
     expect(imagenes.length).toBe(1);
     expect(imagenes[0].getAttribute('src')).toBe(urlFirma);
     expect(imagenes[0].hasAttribute('crossorigin')).toBeFalse();
-    expect((imagenes[0].parentElement as HTMLTableCellElement).rowSpan).toBe(2);
+    expect((imagenes[0].parentElement as HTMLTableCellElement).rowSpan).toBe(1);
   });
 
   it('agrupa entrada y salida nocturnas en una fila y muestra la fecha efectiva de salida', () => {
@@ -132,8 +137,8 @@ describe('Reporte de conformidad de marcaciones', () => {
     }, new Map());
 
     const filas = documento.querySelectorAll('tbody tr');
-    expect(filas.length).toBe(2);
-    expect(Array.from(filas[1].querySelectorAll('td')).slice(0, 3).map(celda => celda.textContent))
+    expect(filas.length).toBe(1);
+    expect(Array.from(filas[0].querySelectorAll('td')).slice(1, 4).map(celda => celda.textContent))
       .toEqual(['20:00:54', '27/11/2026\n06:30:00', '09:29:06']);
     expect(marcaciones[0].fecha).toBe('2026-11-26T06:30:00');
   });

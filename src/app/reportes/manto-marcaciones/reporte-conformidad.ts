@@ -54,13 +54,14 @@ interface DatosConformidad {
   marcaciones: RegistroAsistenciaRangeDate[];
 }
 
-const ANCHOS = [23, 28, 28, 24, 47, 43, 41, 43];
+const ANCHOS = [18, 19, 19, 16, 36, 27, 39, 26];
+const ANCHO_TABLA = ANCHOS.reduce((total, ancho) => total + ancho, 0);
 const TITULOS = ['FECHA', 'HORA DE INGRESO', 'HORA DE SALIDA', 'TOTAL DE HORAS', 'UBICACIÓN',
   'N° DE ORDEN DE SERVICIO', 'OBSERVACIONES', 'FIRMA'];
-const MARGEN = 10;
-const INICIO_TABLA = 55;
-const LIMITE_TABLA = 198;
-const ALTO_LINEA = 3.6;
+const MARGEN = 5;
+const ALTO_CABECERA_TABLA = 8;
+const ALTO_LINEA = 2.5;
+const ALTO_MINIMO_FIRMA = 12;
 
 function formatearFecha(fecha: string): string {
   return fecha.split('-').reverse().join('/');
@@ -87,16 +88,17 @@ function prepararJornales(datos: DatosConformidad) {
     porFecha.get(registro.fechaJornal?.slice(0, 10))?.push(registro);
   }
 
-  return [...porFecha].map(([fecha, registros]) => {
+  return [...porFecha].flatMap(([fecha, registros]) => {
     const tramos = emparejarMarcaciones(registros, registro =>
       String(registro.ordenTrabajo?.id ?? registro.ordenTrabajo?.nombre ?? 'OFICINA'),
       true
-    );
+    ).filter(tramo => tramo.segundos !== null);
+    if (!tramos.length) return [];
 
     const adjunto = registros.flatMap(registro => [...(registro.adjuntos ?? []), ...(registro.registroAsistenciaAdjuntos ?? [])]).find(
       firma => firma?.tipo === 3 && Number.isSafeInteger(firma.adjuntoId) && firma.adjuntoId > 0
     );
-    const filas = (tramos.length ? tramos : [{ segundos: null }]).map(({ entrada, salida, segundos, fechaSalidaEfectiva }) => {
+    const filas = tramos.map(({ entrada, salida, segundos, fechaSalidaEfectiva }) => {
       const marcas = [entrada, salida].filter(marca => marca !== undefined);
       const unir = (valores: (string | null | undefined)[]) => [...new Set(valores.filter(Boolean))].join('\n');
       return [
@@ -106,7 +108,7 @@ function prepararJornales(datos: DatosConformidad) {
         unir(marcas.map(marca => marca.observacion))
       ];
     });
-    return { fecha, adjunto, filas, trabajado: tramos.some(tramo => tramo.segundos !== null) };
+    return [{ fecha, adjunto, filas }];
   });
 }
 
@@ -115,15 +117,23 @@ export async function crearReporteConformidad(
   cargarFirma: (adjuntoId: number) => Promise<ImagenConformidad>,
   logo?: ImagenConformidad
 ): Promise<{ pdf: jsPDF; firmasNoDisponibles: number }> {
-  const pdf = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4', compress: true });
+  const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4', compress: true });
   pdf.setProperties({ title: 'Reporte de conformidad de asistencia' });
   pdf.setLineWidth(.2);
   const [primeraFecha] = datos.fechas;
   const ultimaFecha = datos.fechas[datos.fechas.length - 1];
   const firmas = new Map<number, Promise<ImagenConformidad | null>>();
   let firmasNoDisponibles = 0;
-  let diasTrabajados = 0;
-  let y = INICIO_TABLA;
+  const jornales = prepararJornales(datos);
+  const limiteTabla = pdf.internal.pageSize.getHeight() - MARGEN;
+  const bordeDerecho = MARGEN + ANCHO_TABLA;
+  const anchoPersonal = ANCHO_TABLA - 18 - 32;
+  pdf.setFont('helvetica', 'bold');
+  pdf.setFontSize(7);
+  const nombre = pdf.splitTextToSize(datos.personal, anchoPersonal - 2);
+  const altoPersonal = Math.max(5, nombre.length * ALTO_LINEA + 2);
+  const inicioTabla = MARGEN + 13 + altoPersonal + ALTO_CABECERA_TABLA;
+  let y = inicioTabla;
 
   const celda = (lineas: string[], x: number, top: number, ancho: number, alto: number) => {
     pdf.rect(x, top, ancho, alto);
@@ -136,44 +146,46 @@ export async function crearReporteConformidad(
   };
 
   const dibujarImagen = (imagen: ImagenConformidad, x: number, top: number, ancho: number, alto: number) => {
-    const escala = Math.min((ancho - 4) / imagen.ancho, (alto - 4) / imagen.alto);
+    const escala = Math.min((ancho - 2) / imagen.ancho, (alto - 2) / imagen.alto);
     const w = imagen.ancho * escala;
     const h = imagen.alto * escala;
     pdf.addImage(imagen.base64, 'PNG', x + (ancho - w) / 2, top + (alto - h) / 2, w, h);
   };
 
   const dibujarCabecera = () => {
-    if (logo) dibujarImagen(logo, MARGEN, 7, 72, 18);
+    if (logo) dibujarImagen(logo, MARGEN, MARGEN, 32, 9);
     pdf.setFont('helvetica', 'bold');
-    pdf.setFontSize(14);
-    pdf.text('REPORTE DE CONFORMIDAD DE ASISTENCIA', 148.5, 15, { align: 'center' });
-    pdf.setFontSize(9);
-    pdf.text('RUC: 20454826699', MARGEN, 29);
-    pdf.text(`Período: ${formatearFecha(primeraFecha)} al ${formatearFecha(ultimaFecha)}`, 287, 29, { align: 'right' });
-    celda([String(datos.personalId)], MARGEN, 32, 23, 10);
-    celda(pdf.splitTextToSize(datos.personal, 185), 33, 32, 190, 10);
-    celda([`DNI: ${datos.dni}`], 223, 32, 64, 10);
+    pdf.setFontSize(10);
+    pdf.text('REPORTE DE CONFORMIDAD DE ASISTENCIA', MARGEN + ANCHO_TABLA / 2, MARGEN + 6, { align: 'center' });
+    pdf.setFontSize(7);
+    pdf.text('RUC: 20454826699', MARGEN, MARGEN + 11);
+    pdf.text(`Período: ${formatearFecha(primeraFecha)} al ${formatearFecha(ultimaFecha)}`, bordeDerecho, MARGEN + 11, { align: 'right' });
+
+    const topPersonal = MARGEN + 13;
+    celda([String(datos.personalId)], MARGEN, topPersonal, 18, altoPersonal);
+    celda(nombre, MARGEN + 18, topPersonal, anchoPersonal, altoPersonal);
+    celda([`DNI: ${datos.dni}`], bordeDerecho - 32, topPersonal, 32, altoPersonal);
 
     let x = MARGEN;
+    const topTabla = inicioTabla - ALTO_CABECERA_TABLA;
     for (const [i, titulo] of TITULOS.entries()) {
       pdf.setFillColor(235, 242, 247);
-      pdf.rect(x, INICIO_TABLA - 11, ANCHOS[i], 11, 'F');
-      celda(pdf.splitTextToSize(titulo, ANCHOS[i] - 3), x, INICIO_TABLA - 11, ANCHOS[i], 11);
+      pdf.rect(x, topTabla, ANCHOS[i], ALTO_CABECERA_TABLA, 'F');
+      celda(pdf.splitTextToSize(titulo, ANCHOS[i] - 2), x, topTabla, ANCHOS[i], ALTO_CABECERA_TABLA);
       x += ANCHOS[i];
     }
     pdf.setFont('helvetica', 'normal');
-    pdf.setFontSize(7);
+    pdf.setFontSize(6.5);
   };
 
   const nuevaPagina = () => {
     pdf.addPage();
-    y = INICIO_TABLA;
+    y = inicioTabla;
     dibujarCabecera();
   };
   dibujarCabecera();
 
-  for (const { fecha, adjunto, filas: columnas, trabajado } of prepararJornales(datos)) {
-    if (trabajado) diasTrabajados++;
+  for (const { fecha, adjunto, filas: columnas } of jornales) {
     let imagen: ImagenConformidad | null = null;
     if (adjunto) {
       let pendiente = firmas.get(adjunto.adjuntoId);
@@ -187,31 +199,31 @@ export async function crearReporteConformidad(
 
     const filas = columnas.map(valores => {
       const lineasCelda = valores.map((contenido, i) => {
-        const lineas: string[] = pdf.splitTextToSize(contenido, ANCHOS[i + 1] - 4);
+        const lineas: string[] = pdf.splitTextToSize(contenido, ANCHOS[i + 1] - 2);
         return lineas.length > 31 ? [...lineas.slice(0, 30), '…'] : lineas;
       });
-      return { columnas: lineasCelda, alto: Math.max(8, ...lineasCelda.map(lineas => lineas.length * ALTO_LINEA + 3)) };
+      return { columnas: lineasCelda, alto: Math.max(4, ...lineasCelda.map(lineas => lineas.length * ALTO_LINEA + 1.5)) };
     });
 
     const altoJornal = filas.reduce((suma, fila) => suma + fila.alto, 0);
-    if (adjunto && altoJornal < 24) filas[0].alto += 24 - altoJornal;
+    if (adjunto && altoJornal < ALTO_MINIMO_FIRMA) filas[0].alto += ALTO_MINIMO_FIRMA - altoJornal;
     const altoGrupo = filas.reduce((suma, fila) => suma + fila.alto, 0);
-    if (y + altoGrupo > LIMITE_TABLA && y > INICIO_TABLA) nuevaPagina();
+    if (y + altoGrupo > limiteTabla && y > inicioTabla) nuevaPagina();
 
     let primerBloque = true;
     let inicioBloque = y;
     const cerrarBloque = () => {
       const alto = y - inicioBloque;
       celda([formatearFecha(fecha)], MARGEN, inicioBloque, ANCHOS[0], alto);
-      const xFirma = 287 - ANCHOS[7];
+      const xFirma = bordeDerecho - ANCHOS[7];
       celda(primerBloque && adjunto && !imagen ? ['Firma no disponible'] : [], xFirma, inicioBloque, ANCHOS[7], alto);
       if (primerBloque && imagen) dibujarImagen(imagen, xFirma, inicioBloque, ANCHOS[7], alto);
       primerBloque = false;
     };
 
     for (const fila of filas) {
-      if (y + fila.alto > LIMITE_TABLA) {
-        cerrarBloque();
+      if (y + fila.alto > limiteTabla) {
+        if (y > inicioBloque) cerrarBloque();
         nuevaPagina();
         inicioBloque = y;
       }
@@ -225,11 +237,11 @@ export async function crearReporteConformidad(
     cerrarBloque();
   }
 
-  if (y + 12 > LIMITE_TABLA) nuevaPagina();
-  pdf.setFontSize(8);
-  pdf.text(`Días trabajados: ${diasTrabajados}`, MARGEN, y + 8);
-  pdf.text('Controlado por: ____________________', 105, y + 8);
-  pdf.text('El trabajador: ____________________', 215, y + 8);
+  if (y + 6 > limiteTabla) nuevaPagina();
+  pdf.setFontSize(7);
+  pdf.text(`Días trabajados: ${jornales.length}`, MARGEN, y + 5);
+  pdf.text('Controlado por: ____________________', MARGEN + ANCHO_TABLA / 2, y + 5, { align: 'center' });
+  pdf.text('El trabajador: ____________________', bordeDerecho, y + 5, { align: 'right' });
   return { pdf, firmasNoDisponibles };
 }
 
@@ -242,20 +254,21 @@ export function crearVistaImpresionConformidad(
   documento.title = 'Conformidad_' + datos.dni;
   const estilo = documento.createElement('style');
   estilo.textContent = `
-    @page { size: A4 landscape; margin: 10mm; }
-    body { margin: 0; font: 9pt Arial, sans-serif; color: #182638; }
-    header, footer { display: flex; align-items: center; justify-content: space-between; gap: 5mm; }
-    header img { width: 55mm; max-height: 16mm; object-fit: contain; }
-    h1 { margin: 0; font-size: 14pt; }
+    @page { size: A4 portrait; margin: ${MARGEN}mm; }
+    body { margin: 0; font: 7pt Arial, sans-serif; color: #182638; }
+    header, footer { display: flex; align-items: center; justify-content: space-between; gap: 2mm; }
+    header img { width: 32mm; max-height: 9mm; object-fit: contain; }
+    h1 { margin: 0; font-size: 10pt; }
+    p { margin: 1mm 0; }
     table { border-collapse: collapse; table-layout: fixed; width: 100%; }
     thead { display: table-header-group; }
     tbody { break-inside: avoid; }
-    th, td { border: .2mm solid #324258; padding: 1.5mm; text-align: center;
+    th, td { border: .2mm solid #324258; padding: .6mm; text-align: center;
       white-space: pre-line; overflow-wrap: anywhere; }
     th { background: #ebf2f7; print-color-adjust: exact; }
-    td { font-size: 8pt; }
-    td img { display: block; margin: auto; width: 100%; height: 19mm; object-fit: contain; }
-    footer { break-inside: avoid; margin-top: 4mm; }
+    td { font-size: 6.5pt; }
+    td img { display: block; margin: auto; width: 100%; height: ${ALTO_MINIMO_FIRMA - 2}mm; object-fit: contain; }
+    footer { break-inside: avoid; margin-top: 2mm; }
   `;
   documento.head.append(estilo);
 
@@ -284,7 +297,7 @@ export function crearVistaImpresionConformidad(
   const columnas = documento.createElement('colgroup');
   for (const ancho of ANCHOS) {
     const col = documento.createElement('col');
-    col.style.width = `${ancho / 277 * 100}%`;
+    col.style.width = `${ancho / ANCHO_TABLA * 100}%`;
     columnas.append(col);
   }
   tabla.append(columnas);
@@ -312,7 +325,7 @@ export function crearVistaImpresionConformidad(
   }
   documento.body.append(tabla);
   const pie = documento.createElement('footer');
-  texto(pie, 'span', `Días trabajados: ${jornales.filter(jornal => jornal.trabajado).length}`);
+  texto(pie, 'span', `Días trabajados: ${jornales.length}`);
   texto(pie, 'span', 'Controlado por: ____________________');
   texto(pie, 'span', 'El trabajador: ____________________');
   documento.body.append(pie);
