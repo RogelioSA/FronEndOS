@@ -11,5 +11,6 @@ import { ReporteMarcacionComponent } from '../reporte-marcacion/reporte-marcacio
 })
 export class MantoMarcacionesComponent extends ReporteMarcacionComponent {
   protected override readonly restringirMarcacionesOficina: boolean = true;
+  override readonly limiteFilasTabla = 10;
   override readonly mostrarReporteConformidad: boolean = true;
 }

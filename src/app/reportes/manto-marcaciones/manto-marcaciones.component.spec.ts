@@ -21,6 +21,31 @@ describe('MantoMarcacionesComponent integration', () => {
     expect(fixture.componentInstance).toBeTruthy();
   });
 
+  it('limita la muestra y busca fuera de ella por DNI o nombre', () => {
+    const component = new MantoMarcacionesComponent({} as ApiService, new DatePipe('en-US'));
+    component.datosReporte = Array.from({ length: 12 }, (_, i) => ({
+      orden: 'OFICINA', dni: String(12345670 + i), personal: `Ángela ${i}`, personalId: i, marcaciones: {}
+    }));
+    const idsVisibles = () => component.datosAgrupados.flatMap(grupo => grupo.empleados.map(empleado => empleado.personalId));
+
+    component.agruparDatosPorOrden();
+    expect(idsVisibles()).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
+
+    component.aplicarFiltroPersonal('12345681');
+    expect(idsVisibles()).toEqual([11]);
+
+    component.aplicarFiltroPersonal('angela');
+    expect(component.totalFilasCoincidentes).toBe(12);
+    component.cambiarPaginaPersonal(1);
+    expect(idsVisibles()).toEqual([10, 11]);
+
+    component.aplicarFiltroPersonal('sin coincidencias');
+    expect(idsVisibles()).toEqual([]);
+    component.aplicarFiltroPersonal('');
+    expect(idsVisibles().length).toBe(10);
+    expect(component.datosReporte.length).toBe(12);
+  });
+
   it('renderiza grupos de marcaciones y asignaciones con el trackBy compartido', async () => {
     await TestBed.configureTestingModule({
       imports: [CommonModule],

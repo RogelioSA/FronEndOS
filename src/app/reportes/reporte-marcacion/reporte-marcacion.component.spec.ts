@@ -1,9 +1,24 @@
+import '@angular/common/locales/global/es-PE';
 import { DatePipe } from '@angular/common';
 import { Workbook } from 'exceljs';
 import { of, throwError } from 'rxjs';
 
 import { ReporteMarcacionComponent } from './reporte-marcacion.component';
 import { MantoMarcacionesComponent } from '../manto-marcaciones/manto-marcaciones.component';
+
+describe('Formato regional de marcaciones', () => {
+  it('conserva la fecha de jornal y la hora de 24 horas con la misma zona horaria', () => {
+    const fecha = new Date(2026, 10, 26, 18, 56, 50);
+    const peru = new DatePipe('es-PE');
+    const anterior = new DatePipe('en-US');
+
+    expect(peru.transform(fecha, 'yyyy-MM-dd')).toBe('2026-11-26');
+    expect(peru.transform(fecha, 'HH:mm:ss')).toBe('18:56:50');
+    expect(peru.transform('2026-11-27T01:15:00Z', 'dd/MM/yyyy HH:mm:ss'))
+      .toBe(anterior.transform('2026-11-27T01:15:00Z', 'dd/MM/yyyy HH:mm:ss'));
+    expect(peru.transform(fecha, 'MMMM yyyy')).toBe('noviembre 2026');
+  });
+});
 
 describe('ReporteMarcacionComponent', () => {
   let component: ReporteMarcacionComponent;

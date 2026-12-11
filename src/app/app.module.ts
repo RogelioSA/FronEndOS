@@ -1,4 +1,5 @@
-import { NgModule } from '@angular/core';
+import '@angular/common/locales/global/es-PE';
+import { LOCALE_ID, NgModule } from '@angular/core';
 import { BrowserModule } from '@angular/platform-browser';
 
 import { AppRoutingModule } from './app-routing.module';
@@ -158,7 +159,7 @@ import { MantoMarcacionesComponent } from './reportes/manto-marcaciones/manto-ma
         DxNumberBoxModule,
         DxValidatorModule,
         DxTabsModule,
-        DxTabPanelModule], providers: [provideHttpClient(withInterceptorsFromDi())] })
+        DxTabPanelModule], providers: [provideHttpClient(withInterceptorsFromDi()), { provide: LOCALE_ID, useValue: 'es-PE' }] })
 export class AppModule {
 
  }
