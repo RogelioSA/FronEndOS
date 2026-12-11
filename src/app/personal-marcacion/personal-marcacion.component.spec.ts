@@ -2,31 +2,33 @@ import { NO_ERRORS_SCHEMA } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { of, throwError } from 'rxjs';
 
+import { AuthService } from '../services/auth.service';
 import { ApiService } from '../services/api.service';
 import { PersonalMarcacionComponent } from './personal-marcacion.component';
 
 describe('PersonalMarcacionComponent', () => {
   let component: PersonalMarcacionComponent;
   let apiService: jasmine.SpyObj<any>;
+  let authService: jasmine.SpyObj<AuthService>;
 
   beforeEach(() => {
     apiService = jasmine.createSpyObj('ApiService', [
-      'getRegistroAsistenciaPersonal', 'subirAdjunto', 'registrarFirmasAsistencia', 'obtenerAdjuntoImagen'
+      'getRegistroAsistenciaPersonal', 'subirAdjunto', 'registrarFirmasAsistencia', 'obtenerAdjuntoImagen', 'descargarAdjunto'
     ]);
     apiService.getRegistroAsistenciaPersonal.and.returnValue(of([]));
-    component = new PersonalMarcacionComponent(apiService);
+    authService = jasmine.createSpyObj('AuthService', ['getToken', 'getClaims']);
+    authService.getToken.and.returnValue(null);
+    component = new PersonalMarcacionComponent(apiService, authService);
     component.blockUI = jasmine.createSpyObj('NgBlockUI', ['start', 'stop']);
-    component.calcularFechasMes();
+    component.calcularFechasMes(new Date(2026, 10, 25));
   });
 
   it('avanza y retrocede periodos completos sin depender de la zona horaria', async () => {
     const periodoInicial = component.fechaInicio;
-    const [anio, mes] = periodoInicial.split('-').map(Number);
-    const siguiente = new Date(anio, mes, 1);
-    const inicioSiguiente = component.formatearFechaISO(siguiente);
-    const finSiguiente = component.formatearFechaISO(
-      new Date(siguiente.getFullYear(), siguiente.getMonth() + 1, 0)
-    );
+    expect(periodoInicial).toBe('2026-10-26');
+    expect(component.fechaFin).toBe('2026-11-25');
+    const inicioSiguiente = '2026-11-26';
+    const finSiguiente = '2026-12-25';
 
     await component.cambiarMes(1);
 
@@ -40,6 +42,54 @@ describe('PersonalMarcacionComponent', () => {
 
     await component.cambiarMes(-1);
     expect(component.fechaInicio).toBe(periodoInicial);
+  });
+
+  it('selecciona el mes de cierre al pasar el día 25, incluso al cambiar de año', () => {
+    component.calcularFechasMes(new Date(2026, 9, 25));
+    expect([component.fechaInicio, component.fechaFin]).toEqual(['2026-09-26', '2026-10-25']);
+
+    component.calcularFechasMes(new Date(2026, 11, 26));
+    expect([component.fechaInicio, component.fechaFin]).toEqual(['2026-12-26', '2027-01-25']);
+  });
+
+  it('descarga el PDF del período por fecha de jornal y usa la firma recién guardada', async () => {
+    const registro = {
+      personalId: 18, fechaJornal: '2026-11-25',
+      persona: { nombreCompleto: 'Ana de Prueba', documentoIdentidad: '01234567' },
+      registroAsistenciaOrdenTrabajo: {
+        ordenTrabajoCabeceraId: 51, ordenTrabajoCabecera: { nombre: 'OT 51', descripcion: 'Taller' }
+      }
+    };
+    apiService.getRegistroAsistenciaPersonal.and.returnValue(of([
+      { ...registro, id: 1, fecha: '2026-11-25T23:30:00', tipoEvento: 0 },
+      { ...registro, id: 2, fecha: '2026-11-26T06:00:00', tipoEvento: 1 },
+      { ...registro, id: 3, fechaJornal: '2026-11-26', fecha: '2026-11-26T08:00:00', tipoEvento: 0 }
+    ]));
+    await component.cargarRegistros();
+    component.jornalesFirmados.set('2026-11-25', 42);
+
+    const firma = document.createElement('canvas').toDataURL();
+    apiService.obtenerAdjuntoImagen.and.returnValue(of(firma));
+    const fetchOriginal = window.fetch.bind(window);
+    spyOn(window, 'fetch').and.callFake((entrada, opciones) =>
+      entrada === firma ? fetchOriginal(entrada, opciones) : Promise.resolve(new Response(null, { status: 404 }))
+    );
+    const url = spyOn(URL, 'createObjectURL').and.callThrough();
+    const clic = spyOn(HTMLAnchorElement.prototype, 'click');
+
+    await component.descargarConformidad();
+
+    expect(component.jornales.map(jornal => jornal.fecha)).toEqual(['2026-11-25']);
+    expect(component.totalRegistros).toBe(2);
+    expect(apiService.obtenerAdjuntoImagen).toHaveBeenCalledOnceWith(42);
+    expect(clic).toHaveBeenCalledTimes(1);
+    const enlace = clic.calls.mostRecent().object as HTMLAnchorElement;
+    expect(enlace.download).toBe('Conformidad_01234567_2026-10-26_2026-11-25.pdf');
+    const pdf = await (url.calls.mostRecent().args[0] as Blob).text();
+    const medidas = pdf.match(/MediaBox \[0 0 ([\d.]+) ([\d.]+)\]/);
+    expect(Number(medidas?.[1])).toBeCloseTo(595.28);
+    expect(Number(medidas?.[2])).toBeCloseTo(841.89);
+    expect(pdf).toContain('/Subtype /Image');
   });
 
   it('vuelve a consultar el período y limpia los jornales y estadísticas al actualizar', async () => {
@@ -188,15 +238,23 @@ describe('PersonalMarcacionComponent', () => {
     ]));
     await TestBed.configureTestingModule({
       declarations: [PersonalMarcacionComponent],
-      providers: [{ provide: ApiService, useValue: apiService }],
+      providers: [{ provide: ApiService, useValue: apiService }, { provide: AuthService, useValue: authService }],
       schemas: [NO_ERRORS_SCHEMA]
     }).compileComponents();
     const fixture = TestBed.createComponent(PersonalMarcacionComponent);
     fixture.componentInstance.blockUI = jasmine.createSpyObj('NgBlockUI', ['start', 'stop']);
+    fixture.componentInstance.calcularFechasMes(new Date(2026, 10, 25));
+    spyOn(fixture.componentInstance, 'calcularFechasMes');
     fixture.detectChanges();
     await fixture.whenStable();
     fixture.detectChanges();
     const vista: HTMLElement = fixture.nativeElement;
+    const acciones = Array.from(vista.querySelectorAll<HTMLButtonElement>('.acciones-periodo button'));
+    expect(acciones.map(boton => boton.textContent?.trim())).toEqual(['Actualizar', 'Descargar']);
+    const descargar = spyOn(fixture.componentInstance, 'descargarConformidad').and.resolveTo();
+    acciones[1].click();
+    expect(descargar).toHaveBeenCalledTimes(1);
+    expect(vista.querySelector('.month-navigation')?.textContent).toContain('26/10/2026 – 25/11/2026');
     const tarjeta = vista.querySelector('.jornal-card')!;
     expect(tarjeta.textContent).toContain('24/11/2026');
     expect(tarjeta.textContent).toContain('2 h');

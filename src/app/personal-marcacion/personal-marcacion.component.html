@@ -4,18 +4,32 @@
       <h1>Mis marcaciones</h1>
       <p>Revisa y firma la conformidad de tus jornales.</p>
     </div>
-    <button type="button" class="btn btn-outline-primary refresh-button" (click)="actualizarMarcaciones()" [disabled]="cargando">
-      <i class="fa-solid fa-arrows-rotate" [class.fa-spin]="cargando" aria-hidden="true"></i>
-      Actualizar
-    </button>
+    <div class="acciones-periodo">
+      <button type="button" class="btn btn-outline-primary" (click)="actualizarMarcaciones()" [disabled]="cargando || descargandoConformidad">
+        <i class="fa-solid fa-arrows-rotate" [class.fa-spin]="cargando" aria-hidden="true"></i>
+        Actualizar
+      </button>
+      <button type="button" class="btn btn-primary" (click)="descargarConformidad()"
+        [disabled]="cargando || descargandoConformidad || !registrosAsistencia.length">
+        <i class="fa-solid fa-download" aria-hidden="true"></i>
+        Descargar
+      </button>
+    </div>
   </header>
 
+  @if (mensajeConformidad) {
+    <p role="status" class="mt-2 mb-0" [class.text-danger]="errorConformidad">{{ mensajeConformidad }}</p>
+  }
+
   <nav class="month-navigation" aria-label="Período de marcaciones">
-    <button type="button" class="btn month-button" (click)="cambiarMes(-1)" [disabled]="cargando" aria-label="Ver mes anterior">
+    <button type="button" class="btn month-button" (click)="cambiarMes(-1)" [disabled]="cargando || descargandoConformidad" aria-label="Ver mes anterior">
       <i class="fa-solid fa-chevron-left" aria-hidden="true"></i>
     </button>
-    <h2>{{ mesActual }}</h2>
-    <button type="button" class="btn month-button" (click)="cambiarMes(1)" [disabled]="cargando" aria-label="Ver mes siguiente">
+    <div class="text-center">
+      <h2>{{ mesActual }}</h2>
+      <small>{{ formatearFechaJornal(fechaInicio) }} – {{ formatearFechaJornal(fechaFin) }}</small>
+    </div>
+    <button type="button" class="btn month-button" (click)="cambiarMes(1)" [disabled]="cargando || descargandoConformidad" aria-label="Ver mes siguiente">
       <i class="fa-solid fa-chevron-right" aria-hidden="true"></i>
     </button>
   </nav>

@@ -1,5 +1,6 @@
 import { jsPDF } from 'jspdf';
-import { RegistroAsistenciaRangeDate } from '../../models/registro-asistencia.model';
+import { firstValueFrom } from 'rxjs';
+import type { ApiService } from '../../services/api.service';
 import { emparejarMarcaciones } from '../../utils/tramos-asistencia';
 
 export interface ImagenConformidad {
@@ -46,12 +47,24 @@ async function descargarImagen(ruta: string): Promise<Blob> {
   return respuesta.blob();
 }
 
+interface MarcacionConformidad {
+  id: number;
+  fecha: string;
+  fechaJornal: string;
+  tipoEvento: number;
+  ordenTrabajo?: { id?: number; nombre?: string; descripcion?: string } | null;
+  observacion?: string | null;
+  adjuntos?: { tipo: number; adjuntoId: number }[] | null;
+  registroAsistenciaAdjuntos?: MarcacionConformidad['adjuntos'];
+}
+
 interface DatosConformidad {
   personal: string;
   dni: string;
   personalId: number;
   fechas: string[];
-  marcaciones: RegistroAsistenciaRangeDate[];
+  marcaciones: MarcacionConformidad[];
+  firmasPorJornal?: ReadonlyMap<string, number>;
 }
 
 const ANCHOS = [18, 19, 19, 16, 36, 27, 39, 26];
@@ -67,7 +80,7 @@ function formatearFecha(fecha: string): string {
   return fecha.split('-').reverse().join('/');
 }
 
-function horaMarcacion(marca: RegistroAsistenciaRangeDate | undefined, jornal: string, fechaEfectiva?: Date): string {
+function horaMarcacion(marca: MarcacionConformidad | undefined, jornal: string, fechaEfectiva?: Date): string {
   if (!marca) return '';
   const fecha = fechaEfectiva ?? new Date(marca.fecha);
   if (!Number.isFinite(fecha.getTime())) return '';
@@ -83,7 +96,7 @@ function formatearDuracion(segundos: number | null): string {
 }
 
 function prepararJornales(datos: DatosConformidad) {
-  const porFecha = new Map(datos.fechas.map(fecha => [fecha, [] as RegistroAsistenciaRangeDate[]]));
+  const porFecha = new Map(datos.fechas.map(fecha => [fecha, [] as MarcacionConformidad[]]));
   for (const registro of datos.marcaciones) {
     porFecha.get(registro.fechaJornal?.slice(0, 10))?.push(registro);
   }
@@ -95,7 +108,8 @@ function prepararJornales(datos: DatosConformidad) {
     ).filter(tramo => tramo.segundos !== null);
     if (!tramos.length) return [];
 
-    const adjunto = registros.flatMap(registro => [...(registro.adjuntos ?? []), ...(registro.registroAsistenciaAdjuntos ?? [])]).find(
+    const firmaLocal = datos.firmasPorJornal?.get(fecha);
+    const adjunto = firmaLocal ? { adjuntoId: firmaLocal } : registros.flatMap(registro => [...(registro.adjuntos ?? []), ...(registro.registroAsistenciaAdjuntos ?? [])]).find(
       firma => firma?.tipo === 3 && Number.isSafeInteger(firma.adjuntoId) && firma.adjuntoId > 0
     );
     const filas = tramos.map(({ entrada, salida, segundos, fechaSalidaEfectiva }) => {
@@ -162,7 +176,7 @@ export async function crearReporteConformidad(
     pdf.text(`Período: ${formatearFecha(primeraFecha)} al ${formatearFecha(ultimaFecha)}`, bordeDerecho, MARGEN + 11, { align: 'right' });
 
     const topPersonal = MARGEN + 13;
-    celda([String(datos.personalId)], MARGEN, topPersonal, 18, altoPersonal);
+    celda([String(datos.personalId ?? '—')], MARGEN, topPersonal, 18, altoPersonal);
     celda(nombre, MARGEN + 18, topPersonal, anchoPersonal, altoPersonal);
     celda([`DNI: ${datos.dni}`], bordeDerecho - 32, topPersonal, 32, altoPersonal);
 
@@ -290,7 +304,7 @@ export function crearVistaImpresionConformidad(
   texto(cabecera, 'h1', 'REPORTE DE CONFORMIDAD DE ASISTENCIA');
   texto(cabecera, 'span', 'RUC: 20454826699');
   documento.body.append(cabecera);
-  texto(documento.body, 'p', `${datos.personal} · DNI: ${datos.dni} · N° ${datos.personalId}`);
+  texto(documento.body, 'p', `${datos.personal} · DNI: ${datos.dni} · N° ${datos.personalId ?? '—'}`);
   texto(documento.body, 'p', `Período: ${formatearFecha(datos.fechas[0])} al ${formatearFecha(datos.fechas[datos.fechas.length - 1])}`);
 
   const tabla = documento.createElement('table');
@@ -352,4 +366,58 @@ export async function imprimirReporteConformidad(
     marco.remove();
     throw error;
   }
+}
+
+export async function exportarReporteConformidad(
+  datos: DatosConformidad,
+  apiService: Pick<ApiService, 'obtenerAdjuntoImagen' | 'descargarAdjunto'>,
+  notificar: (mensaje: string, tipo: 'error' | 'success') => void
+): Promise<void> {
+  const logo = await leerImagenConformidad('assets/logo-conformidad.jpg').catch(() => undefined);
+  const imagenesFirma = new Map<number, string>();
+  let requiereImpresion = false;
+  const { pdf, firmasNoDisponibles } = await crearReporteConformidad(datos, async adjuntoId => {
+    let urlFirma = '';
+    let imagen;
+    try {
+      const url = await firstValueFrom(apiService.obtenerAdjuntoImagen(adjuntoId));
+      if (typeof url !== 'string') throw new Error('El adjunto no devolvió un enlace');
+      urlFirma = url.trim();
+      imagen = await leerImagenConformidad(urlFirma);
+    } catch {
+      try {
+        imagen = await leerImagenConformidad(await firstValueFrom(apiService.descargarAdjunto(adjuntoId)));
+      } catch (error) {
+        if (/^https?:\/\//i.test(urlFirma)) {
+          // Un <img> puede mostrar la firma aunque el servidor restrinja la lectura de sus píxeles.
+          const vista = new Image();
+          vista.src = urlFirma;
+          try {
+            await vista.decode();
+            imagenesFirma.set(adjuntoId, urlFirma);
+            requiereImpresion = true;
+          } catch {
+            // La imagen tampoco se puede mostrar en el navegador.
+          }
+        }
+        throw error;
+      }
+    }
+    imagenesFirma.set(adjuntoId, imagen.base64);
+    return imagen;
+  }, logo);
+  if (requiereImpresion) {
+    notificar('Selecciona Guardar como PDF en la ventana de impresión.', 'success');
+    await imprimirReporteConformidad(datos, imagenesFirma, logo);
+    return;
+  }
+  const url = URL.createObjectURL(pdf.output('blob'));
+  const enlace = document.createElement('a');
+  enlace.href = url;
+  enlace.download = `Conformidad_${datos.dni}_${datos.fechas[0]}_${datos.fechas[datos.fechas.length - 1]}.pdf`;
+  enlace.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  notificar(firmasNoDisponibles
+    ? `Se descargó el reporte. No se pudieron cargar ${firmasNoDisponibles} firmas.`
+    : 'Reporte de conformidad descargado', firmasNoDisponibles ? 'error' : 'success');
 }

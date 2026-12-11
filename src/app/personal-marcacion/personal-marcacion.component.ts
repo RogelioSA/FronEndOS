@@ -1,5 +1,7 @@
 import { Component, ElementRef, OnInit, ViewChild } from '@angular/core';
 import { emparejarMarcaciones } from '../utils/tramos-asistencia';
+import { AuthService } from '../services/auth.service';
+import { exportarReporteConformidad } from '../reportes/manto-marcaciones/reporte-conformidad';
 import { ApiService } from '../services/api.service';
 import { firstValueFrom } from 'rxjs';
 import { BlockUI, NgBlockUI } from 'ng-block-ui';
@@ -13,7 +15,10 @@ interface RegistroAsistencia {
   personalId: number;
   fecha: string;
   fechaJornal: string;
-  ordenTrabajoCabecera?: { id?: number; nombre?: string } | null;
+  persona?: { nombreCompleto?: string; documentoIdentidad?: string } | null;
+  personal?: { persona?: RegistroAsistencia['persona'] } | null;
+  observacion?: string | null;
+  ordenTrabajoCabecera?: { id?: number; nombre?: string; descripcion?: string } | null;
   registroAsistenciaOrdenTrabajo?: {
     ordenTrabajoCabeceraId?: number;
     ordenTrabajoCabecera?: RegistroAsistencia['ordenTrabajoCabecera'];
@@ -74,6 +79,9 @@ export class PersonalMarcacionComponent implements OnInit {
   fechaFin: string = '';
   mesActual: string = '';
   cargando: boolean = false;
+  descargandoConformidad = false;
+  mensajeConformidad = '';
+  errorConformidad = false;
   private periodoActual: Date = new Date();
   
   // Variables para estadísticas
@@ -99,7 +107,7 @@ export class PersonalMarcacionComponent implements OnInit {
     { value: 3, text: 'Refrigerio Fin', icon: 'bi-cup-hot-fill', color: 'info' }
   ];
 
-  constructor(private apiService: ApiService) {}
+  constructor(private apiService: ApiService, private authService: AuthService) {}
 
   async ngOnInit() {
     this.calcularFechasMes();
@@ -119,9 +127,9 @@ export class PersonalMarcacionComponent implements OnInit {
     console.log('✅ Usuario ID obtenido:', this.usuarioId);
   }
 
-  calcularFechasMes() {
-    const ahora = new Date();
-    this.periodoActual = new Date(ahora.getFullYear(), ahora.getMonth(), 1);
+  calcularFechasMes(ahora = new Date()) {
+    const mesCierre = ahora.getMonth() + (ahora.getDate() >= 26 ? 1 : 0);
+    this.periodoActual = new Date(ahora.getFullYear(), mesCierre, 1);
     this.actualizarPeriodoSeleccionado();
   }
 
@@ -129,8 +137,8 @@ export class PersonalMarcacionComponent implements OnInit {
     const year = this.periodoActual.getFullYear();
     const month = this.periodoActual.getMonth();
 
-    this.fechaInicio = this.formatearFechaISO(new Date(year, month, 1));
-    this.fechaFin = this.formatearFechaISO(new Date(year, month + 1, 0));
+    this.fechaInicio = this.formatearFechaISO(new Date(year, month - 1, 26));
+    this.fechaFin = this.formatearFechaISO(new Date(year, month, 25));
     this.mesActual = this.periodoActual.toLocaleDateString('es-ES', {
       month: 'long', 
       year: 'numeric' 
@@ -152,6 +160,7 @@ export class PersonalMarcacionComponent implements OnInit {
 
     try {
       this.cargando = true;
+      this.mensajeConformidad = '';
       this.blockUI.start('Cargando registros de asistencia...');
 
       const response = await firstValueFrom(
@@ -162,12 +171,17 @@ export class PersonalMarcacionComponent implements OnInit {
         )
       );
 
-      console.log('✅ Registros de asistencia obtenidos:', response);
-      
-      this.registrosAsistencia = Array.isArray(response) ? response : [];
+      const registros: RegistroAsistencia[] = Array.isArray(response) ? response : [];
+      this.registrosAsistencia = registros.filter(registro => {
+        const jornal = registro.fechaJornal?.slice(0, 10);
+        return jornal && jornal >= this.fechaInicio && jornal <= this.fechaFin;
+      });
       this.calcularEstadisticas();
       this.agruparJornales();
     } catch (error) {
+      this.registrosAsistencia = [];
+      this.calcularEstadisticas();
+      this.agruparJornales();
       console.error('❌ Error al cargar registros:', error);
       alert('Error al cargar los registros de asistencia');
     } finally {
@@ -196,7 +210,7 @@ export class PersonalMarcacionComponent implements OnInit {
   }
 
   async cambiarMes(direccion: number) {
-    if (this.cargando || !Number.isInteger(direccion) || direccion === 0) return;
+    if (this.cargando || this.descargandoConformidad || !Number.isInteger(direccion) || direccion === 0) return;
 
     this.periodoActual = new Date(
       this.periodoActual.getFullYear(),
@@ -208,12 +222,66 @@ export class PersonalMarcacionComponent implements OnInit {
   }
 
   async actualizarMarcaciones() {
-    if (this.cargando) return;
+    if (this.cargando || this.descargandoConformidad) return;
 
     this.registrosAsistencia = [];
     this.calcularEstadisticas();
     this.jornales = [];
     await this.cargarRegistros();
+  }
+
+  async descargarConformidad(): Promise<void> {
+    if (this.cargando || this.descargandoConformidad || !this.registrosAsistencia.length) return;
+
+    this.descargandoConformidad = true;
+    this.mensajeConformidad = '';
+    this.blockUI.start('Generando reporte de conformidad...');
+    try {
+      const fechas: string[] = [];
+      const [anio, mes, dia] = this.fechaInicio.split('-').map(Number);
+      const fecha = new Date(anio, mes - 1, dia);
+      for (let fechaISO = this.fechaInicio; fechaISO <= this.fechaFin; fechaISO = this.formatearFechaISO(fecha)) {
+        fechas.push(fechaISO);
+        fecha.setDate(fecha.getDate() + 1);
+      }
+
+      const claims = this.authService.getToken() ? this.authService.getClaims() : undefined;
+      const personas = this.registrosAsistencia.map(marca => marca.persona ?? marca.personal?.persona);
+      const nombreToken = [claims?.cNombres, claims?.cApPater, claims?.cApMater].filter(Boolean).join(' ');
+      const usuario = claims?.cUsuario || '';
+      const personal = personas.find(persona => persona?.nombreCompleto)?.nombreCompleto ||
+        nombreToken || usuario || '—';
+      const dni = personas.find(persona => persona?.documentoIdentidad)?.documentoIdentidad ||
+        (/^\d{8}$/.test(usuario) ? usuario : '—');
+
+      const marcaciones = this.registrosAsistencia.map(marca => {
+        const relacion = marca.registroAsistenciaOrdenTrabajo;
+        const cabecera = relacion?.ordenTrabajoCabecera ?? marca.ordenTrabajoCabecera;
+        return {
+          ...marca,
+          ordenTrabajo: {
+            id: relacion?.ordenTrabajoCabeceraId ?? cabecera?.id,
+            nombre: cabecera?.nombre?.trim(),
+            descripcion: cabecera?.descripcion
+          }
+        };
+      });
+
+      await exportarReporteConformidad({
+        fechas, marcaciones, personal, dni, personalId: marcaciones[0].personalId,
+        firmasPorJornal: this.jornalesFirmados
+      }, this.apiService, (mensaje, tipo) => {
+        this.mensajeConformidad = mensaje;
+        this.errorConformidad = tipo === 'error';
+      });
+    } catch (error) {
+      console.error('Error al generar el reporte de conformidad:', error);
+      this.mensajeConformidad = 'No se pudo generar el reporte de conformidad.';
+      this.errorConformidad = true;
+    } finally {
+      this.descargandoConformidad = false;
+      this.blockUI.stop();
+    }
   }
 
   private agruparJornales(): void {
