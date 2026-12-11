@@ -81,6 +81,7 @@ export class ReporteMarcacionComponent {
 
   private readonly ordenTrabajoOficinaId = 0;
   protected readonly restringirMarcacionesOficina: boolean = false;
+  readonly limiteFilasTabla: number = 0;
   readonly mostrarReporteConformidad: boolean = false;
   descargandoConformidad = false;
   private readonly ordenTrabajoVacacionesId = 37;
@@ -97,6 +98,9 @@ export class ReporteMarcacionComponent {
   hayDatosTabla = false;
   datosAgrupados: { orden: string; empleados: EmpleadoReporte[] }[] = [];
   textoBusquedaPersonal: string = '';
+  totalFilasCoincidentes = 0;
+  inicioPaginaPersonal = 0;
+  finPaginaPersonal = 0;
   columnasdinamicas: any[] = [];
   ordenesTrabajo: { id: number; cOrdenInterna: string; adjuntoId?: number }[] = [];
   ordenTrabajoSeleccionada: number | null = null;
@@ -366,6 +370,7 @@ export class ReporteMarcacionComponent {
     this.agregarFilasAsignacion(empleadosMap, this.ordenTrabajoVacacionesId, this.vacaciones, 'VACACIONES');
 
     this.datosReporte = Array.from(empleadosMap.values());
+    this.inicioPaginaPersonal = 0;
     this.agruparDatosPorOrden();
     console.log("✅ Datos procesados para reporte:", this.datosReporte);
   }
@@ -414,7 +419,14 @@ export class ReporteMarcacionComponent {
         )
       : filasTabla;
 
-    empleadosFiltrados.forEach((empleado) => {
+    this.totalFilasCoincidentes = empleadosFiltrados.length;
+    const limite = this.limiteFilasTabla;
+    this.finPaginaPersonal = limite
+      ? Math.min(this.inicioPaginaPersonal + limite, empleadosFiltrados.length)
+      : empleadosFiltrados.length;
+    const empleadosVisibles = empleadosFiltrados.slice(this.inicioPaginaPersonal, this.finPaginaPersonal);
+
+    empleadosVisibles.forEach((empleado) => {
       const claveGrupo = this.claveGrupo(empleado);
       if (!grupos.has(claveGrupo)) {
         grupos.set(claveGrupo, []);
@@ -428,7 +440,17 @@ export class ReporteMarcacionComponent {
     }));
   }
 
-  aplicarFiltroPersonal() {
+  aplicarFiltroPersonal(texto: string) {
+    this.textoBusquedaPersonal = texto;
+    this.inicioPaginaPersonal = 0;
+    this.agruparDatosPorOrden();
+  }
+
+  cambiarPaginaPersonal(direccion: -1 | 1) {
+    const inicio = this.inicioPaginaPersonal + direccion * this.limiteFilasTabla;
+    if (!this.limiteFilasTabla || !this.textoBusquedaPersonal.trim() || inicio < 0 || inicio >= this.totalFilasCoincidentes) return;
+
+    this.inicioPaginaPersonal = inicio;
     this.agruparDatosPorOrden();
   }
 
@@ -1290,7 +1312,7 @@ export class ReporteMarcacionComponent {
         views: [{ state: 'frozen', xSplit: 6, ySplit: 5 }]
       });
 
-      const mesActual = this.datePipe.transform(this.fechaInicial, 'MMMM yyyy', 'es-PE')?.toUpperCase() || '';
+      const mesActual = this.datePipe.transform(this.fechaInicial, 'MMMM yyyy', undefined, 'es-PE')?.toUpperCase() || '';
       const numDias = this.columnasdinamicas.length;
       const numColsDias = numDias * 3; // L, HH, OS por día
       // Columnas fijas: Nº(1), DNI(2), APELLIDOS(3), NOMBRES(4), CARGO(5), GUARDIAS(6)

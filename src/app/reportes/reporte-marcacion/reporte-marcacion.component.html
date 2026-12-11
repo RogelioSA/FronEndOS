@@ -57,8 +57,8 @@
                             class="form-control"
                             placeholder="Buscar por DNI o personal"
                             aria-label="Buscar personal por DNI o nombre"
-                            [(ngModel)]="textoBusquedaPersonal"
-                            (ngModelChange)="aplicarFiltroPersonal()">
+                            [ngModel]="textoBusquedaPersonal"
+                            (ngModelChange)="aplicarFiltroPersonal($event)">
                     </div>
                     <dx-button
                         text="Descargar Excel"
@@ -80,6 +80,20 @@
                         [disabled]="!puedeDescargarTareo"
                     ></dx-button>
                 </div>
+            </div>
+
+            <div *ngIf="limiteFilasTabla && totalFilasCoincidentes > limiteFilasTabla"
+                class="d-flex flex-wrap align-items-center gap-2 mb-2 small text-muted">
+                <span role="status">
+                    Mostrando {{ inicioPaginaPersonal + 1 }}–{{ finPaginaPersonal }} de {{ totalFilasCoincidentes }} filas.
+                    <ng-container *ngIf="!textoBusquedaPersonal.trim()">Busca por DNI o nombre para ver otras marcaciones.</ng-container>
+                </span>
+                <ng-container *ngIf="textoBusquedaPersonal.trim()">
+                    <button type="button" class="btn btn-sm btn-outline-secondary"
+                        [disabled]="inicioPaginaPersonal === 0" (click)="cambiarPaginaPersonal(-1)">Anterior</button>
+                    <button type="button" class="btn btn-sm btn-outline-secondary"
+                        [disabled]="finPaginaPersonal === totalFilasCoincidentes" (click)="cambiarPaginaPersonal(1)">Siguiente</button>
+                </ng-container>
             </div>
 
             <div class="table-responsive" style="overflow-x: auto; max-height: 600px;">
