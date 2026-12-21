@@ -129,7 +129,7 @@ describe('Reporte de conformidad de marcaciones', () => {
     const urlFirma = 'https://example.test/firma.png';
     const documento = document.implementation.createHTMLDocument();
     const imagenes = crearVistaImpresionConformidad(documento, {
-      ...empleado, fechas: ['2026-11-26', '2026-11-27'], marcaciones: [
+      ...empleado, fechas: ['2026-11-25', '2026-11-26', '2026-11-27', '2026-11-28'], marcaciones: [
         marca(1, '2026-11-26T08:12:43', 0),
         { ...marca(2, '2026-11-26T18:56:50', 1), registroAsistenciaAdjuntos: [adjunto] },
         { ...marca(3, '2026-11-26T19:00:00', 1), registroAsistenciaAdjuntos: [adjunto] },
@@ -138,10 +138,18 @@ describe('Reporte de conformidad de marcaciones', () => {
     }, new Map([[24953, urlFirma]]));
 
     expect(documento.head.textContent).toContain('A4 portrait; margin: 5mm');
+    expect(documento.head.textContent).toContain('header, p, th { font-size: 7pt; font-weight: bold;');
+    expect(documento.head.textContent).toContain('h1 { margin: 0; font-size: 10pt;');
     expect(documento.body.textContent).toContain('09:44:07');
     expect(documento.body.textContent).not.toContain('19:00:00');
     expect(documento.body.textContent).not.toContain('07:00:00');
-    expect(documento.querySelectorAll('tbody tr').length).toBe(1);
+    const filas = documento.querySelectorAll<HTMLTableRowElement>('tbody tr');
+    expect(filas.length).toBe(4);
+    expect(filas[1].cells[0].textContent).toBe('26/11/2026');
+    for (const i of [0, 2, 3]) {
+      expect(Array.from(filas[i].cells, celda => celda.textContent))
+        .toEqual([`${25 + i}/11/2026`, '', '', '', '', '', '', '']);
+    }
     expect(documento.querySelector('footer')?.textContent).toContain('Días trabajados: 1');
     expect(documento.body.textContent).not.toContain('Firma no disponible');
     expect(imagenes.length).toBe(1);

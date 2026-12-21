@@ -1138,8 +1138,8 @@ export class ReporteMarcacionComponent {
     const marcaciones = this.marcaciones.filter(marca =>
       marca.personalId === empleado.personalId && fechasConsultadas.has(marca.fechaJornal?.slice(0, 10))
     );
-    if (!marcaciones.length) {
-      this.showMessage('No hay marcaciones para descargar la conformidad');
+    if (!fechas.length) {
+      this.showMessage('No hay fechas para descargar la conformidad');
       return;
     }
 
