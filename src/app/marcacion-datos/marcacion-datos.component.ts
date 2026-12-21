@@ -11,7 +11,7 @@ interface MarcacionDatosRow {
   fecha: string;
   iprog: string;
   ingreso: string;
-  sprod: string;
+  sprog: string;
   salida: string;
   diferencia: string;
 }
@@ -80,14 +80,16 @@ export class MarcacionDatosComponent implements OnInit {
       const key = `${registro.personalId}-${fechaJornal}-${registro.ordenTrabajo?.id ?? 'sinOT'}`;
 
       if (!datosMap.has(key)) {
+        const sedeProyecto = registro.ordenTrabajo?.nombre?.trim() || 'Sin orden';
+        const sinOrden = sedeProyecto.toLowerCase() === 'sin orden';
         datosMap.set(key, {
-          sedeProyecto: registro.ordenTrabajo?.nombre || 'Sin orden',
+          sedeProyecto,
           empleado: this.obtenerNombreCompleto(registro.persona || registro.personal?.persona),
           doc: registro.persona?.documentoIdentidad || registro.personal?.persona?.documentoIdentidad || 'N/A',
           fecha: fechaJornal,
-          iprog: '07:00:00',
+          iprog: sinOrden ? '08:00:00' : '',
           ingreso: '',
-          sprod: '19:00:00',
+          sprog: sinOrden ? '18:00:00' : '',
           salida: '',
           diferencia: ''
         });
@@ -102,7 +104,7 @@ export class MarcacionDatosComponent implements OnInit {
 
       if (registro.tipoEvento === 1) {
         row.salida = hora;
-        row.diferencia = this.calcularDiferencia(registro.fecha, fechaJornal);
+        row.diferencia = this.calcularDiferencia(registro.fecha, fechaJornal, row.sprog);
       }
     });
 
@@ -133,18 +135,14 @@ export class MarcacionDatosComponent implements OnInit {
     return `${apellidoPaterno} ${apellidoMaterno}, ${nombres}`.trim() || 'Sin nombre';
   }
 
-  calcularDiferencia(fechaSalida: string, fechaJornal: string): string {
-    const salidaDate = new Date(fechaSalida);
-    if (Number.isNaN(salidaDate.getTime())) {
-      return '';
-    }
+  private calcularDiferencia(fecha: string, fechaJornal: string, horaProgramada: string): string {
+    if (!horaProgramada || !fecha || !fechaJornal) return '';
 
-    const baseDate = fechaJornal ? new Date(`${fechaJornal}T19:00:00`) : new Date(salidaDate);
-    if (Number.isNaN(baseDate.getTime())) {
-      return '';
-    }
-
-    const diffMs = salidaDate.getTime() - baseDate.getTime();
+    const real = new Date(fecha);
+    const programada = new Date(`${fechaJornal.slice(0, 10)}T${horaProgramada}`);
+    real.setMilliseconds(0);
+    const diffMs = real.getTime() - programada.getTime();
+    if (!Number.isFinite(diffMs)) return '';
     const sign = diffMs < 0 ? '-' : '';
     const diffAbs = Math.abs(diffMs);
 
@@ -166,11 +164,11 @@ export class MarcacionDatosComponent implements OnInit {
       { key: 'empleado', label: 'EMPLEADO' },
       { key: 'doc', label: 'DOC' },
       { key: 'fecha', label: 'FECHA' },
-      { key: 'iprog', label: 'IProg' },
+      { key: 'iprog', label: 'IPROG' },
       { key: 'ingreso', label: 'Ingreso' },
-      { key: 'sprod', label: 'SProd' },
+      { key: 'sprog', label: 'SPROG' },
       { key: 'salida', label: 'Salida' },
-      { key: 'diferencia', label: 'Diferencia' }
+      { key: 'diferencia', label: 'Diferencia total' }
     ] as const;
 
     const filas = [...this.datos].sort((a, b) => {
@@ -218,14 +216,15 @@ export class MarcacionDatosComponent implements OnInit {
             table {
               width: 100%;
               border-collapse: collapse;
-              font-size: 11px;
+              font-size: 9px;
             }
             th, td {
               border: 1px solid #d1d5db;
-              padding: 6px 8px;
+              padding: 4px;
               text-align: left;
               vertical-align: top;
             }
+            td:nth-child(n+5) { white-space: nowrap; }
             th {
               background: #f3f4f6;
               text-transform: uppercase;
