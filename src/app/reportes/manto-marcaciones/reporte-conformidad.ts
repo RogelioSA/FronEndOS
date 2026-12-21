@@ -72,6 +72,8 @@ const ANCHO_TABLA = ANCHOS.reduce((total, ancho) => total + ancho, 0);
 const TITULOS = ['FECHA', 'HORA DE INGRESO', 'HORA DE SALIDA', 'TOTAL DE HORAS', 'UBICACIÓN',
   'N° DE ORDEN DE SERVICIO', 'OBSERVACIONES', 'FIRMA'];
 const MARGEN = 5;
+const TITULO_PT = 10;
+const CABECERA_PT = 7;
 const ALTO_CABECERA_TABLA = 8;
 const ALTO_LINEA = 2.5;
 const ALTO_MINIMO_FIRMA = 12;
@@ -101,12 +103,16 @@ function prepararJornales(datos: DatosConformidad) {
     porFecha.get(registro.fechaJornal?.slice(0, 10))?.push(registro);
   }
 
-  return [...porFecha].flatMap(([fecha, registros]) => {
+  let diasTrabajados = 0;
+  const jornales = [...porFecha].map(([fecha, registros]) => {
     const tramos = emparejarMarcaciones(registros, registro =>
       String(registro.ordenTrabajo?.id ?? registro.ordenTrabajo?.nombre ?? 'OFICINA'),
       true
     ).filter(tramo => tramo.segundos !== null);
-    if (!tramos.length) return [];
+    if (!tramos.length) {
+      return { fecha, adjunto: undefined, filas: [['', '', '', '', '', '']] };
+    }
+    diasTrabajados++;
 
     const firmaLocal = datos.firmasPorJornal?.get(fecha);
     const adjunto = firmaLocal ? { adjuntoId: firmaLocal } : registros.flatMap(registro => [...(registro.adjuntos ?? []), ...(registro.registroAsistenciaAdjuntos ?? [])]).find(
@@ -122,8 +128,9 @@ function prepararJornales(datos: DatosConformidad) {
         unir(marcas.map(marca => marca.observacion))
       ];
     });
-    return [{ fecha, adjunto, filas }];
+    return { fecha, adjunto, filas };
   });
+  return { jornales, diasTrabajados };
 }
 
 export async function crearReporteConformidad(
@@ -138,12 +145,12 @@ export async function crearReporteConformidad(
   const ultimaFecha = datos.fechas[datos.fechas.length - 1];
   const firmas = new Map<number, Promise<ImagenConformidad | null>>();
   let firmasNoDisponibles = 0;
-  const jornales = prepararJornales(datos);
+  const { jornales, diasTrabajados } = prepararJornales(datos);
   const limiteTabla = pdf.internal.pageSize.getHeight() - MARGEN;
   const bordeDerecho = MARGEN + ANCHO_TABLA;
   const anchoPersonal = ANCHO_TABLA - 18 - 32;
   pdf.setFont('helvetica', 'bold');
-  pdf.setFontSize(7);
+  pdf.setFontSize(CABECERA_PT);
   const nombre = pdf.splitTextToSize(datos.personal, anchoPersonal - 2);
   const altoPersonal = Math.max(5, nombre.length * ALTO_LINEA + 2);
   const inicioTabla = MARGEN + 13 + altoPersonal + ALTO_CABECERA_TABLA;
@@ -169,9 +176,9 @@ export async function crearReporteConformidad(
   const dibujarCabecera = () => {
     if (logo) dibujarImagen(logo, MARGEN, MARGEN, 32, 9);
     pdf.setFont('helvetica', 'bold');
-    pdf.setFontSize(10);
+    pdf.setFontSize(TITULO_PT);
     pdf.text('REPORTE DE CONFORMIDAD DE ASISTENCIA', MARGEN + ANCHO_TABLA / 2, MARGEN + 6, { align: 'center' });
-    pdf.setFontSize(7);
+    pdf.setFontSize(CABECERA_PT);
     pdf.text('RUC: 20454826699', MARGEN, MARGEN + 11);
     pdf.text(`Período: ${formatearFecha(primeraFecha)} al ${formatearFecha(ultimaFecha)}`, bordeDerecho, MARGEN + 11, { align: 'right' });
 
@@ -253,7 +260,7 @@ export async function crearReporteConformidad(
 
   if (y + 6 > limiteTabla) nuevaPagina();
   pdf.setFontSize(7);
-  pdf.text(`Días trabajados: ${jornales.length}`, MARGEN, y + 5);
+  pdf.text(`Días trabajados: ${diasTrabajados}`, MARGEN, y + 5);
   pdf.text('Controlado por: ____________________', MARGEN + ANCHO_TABLA / 2, y + 5, { align: 'center' });
   pdf.text('El trabajador: ____________________', bordeDerecho, y + 5, { align: 'right' });
   return { pdf, firmasNoDisponibles };
@@ -272,7 +279,8 @@ export function crearVistaImpresionConformidad(
     body { margin: 0; font: 7pt Arial, sans-serif; color: #182638; }
     header, footer { display: flex; align-items: center; justify-content: space-between; gap: 2mm; }
     header img { width: 32mm; max-height: 9mm; object-fit: contain; }
-    h1 { margin: 0; font-size: 10pt; }
+    header, p, th { font-size: ${CABECERA_PT}pt; font-weight: bold; }
+    h1 { margin: 0; font-size: ${TITULO_PT}pt; }
     p { margin: 1mm 0; }
     table { border-collapse: collapse; table-layout: fixed; width: 100%; }
     thead { display: table-header-group; }
@@ -317,7 +325,7 @@ export function crearVistaImpresionConformidad(
   tabla.append(columnas);
   const encabezado = tabla.createTHead().insertRow();
   TITULOS.forEach(titulo => texto(encabezado, 'th', titulo));
-  const jornales = prepararJornales(datos);
+  const { jornales, diasTrabajados } = prepararJornales(datos);
   for (const { fecha, filas, adjunto } of jornales) {
     const grupo = tabla.createTBody();
     filas.forEach((columnas, indice) => {
@@ -339,7 +347,7 @@ export function crearVistaImpresionConformidad(
   }
   documento.body.append(tabla);
   const pie = documento.createElement('footer');
-  texto(pie, 'span', `Días trabajados: ${jornales.length}`);
+  texto(pie, 'span', `Días trabajados: ${diasTrabajados}`);
   texto(pie, 'span', 'Controlado por: ____________________');
   texto(pie, 'span', 'El trabajador: ____________________');
   documento.body.append(pie);
