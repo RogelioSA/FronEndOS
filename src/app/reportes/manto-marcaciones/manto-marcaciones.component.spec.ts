@@ -4,6 +4,7 @@ import { of } from 'rxjs';
 
 import { RegistroAsistenciaRangeDate } from '../../models/registro-asistencia.model';
 import { ApiService } from '../../services/api.service';
+import { ReporteMarcacionComponent } from '../reporte-marcacion/reporte-marcacion.component';
 import { MantoMarcacionesComponent } from './manto-marcaciones.component';
 import { crearVistaImpresionConformidad, leerImagenConformidad } from './reporte-conformidad';
 
@@ -21,30 +22,32 @@ describe('MantoMarcacionesComponent integration', () => {
     expect(fixture.componentInstance).toBeTruthy();
   });
 
-  it('limita la muestra y busca fuera de ella por DNI o nombre', () => {
-    const component = new MantoMarcacionesComponent({} as ApiService, new DatePipe('en-US'));
-    component.datosReporte = Array.from({ length: 12 }, (_, i) => ({
-      orden: 'OFICINA', dni: String(12345670 + i), personal: `Ángela ${i}`, personalId: i, marcaciones: {}
-    }));
-    const idsVisibles = () => component.datosAgrupados.flatMap(grupo => grupo.empleados.map(empleado => empleado.personalId));
+  for (const Componente of [ReporteMarcacionComponent, MantoMarcacionesComponent]) {
+    it(`${Componente.name} limita la muestra y busca fuera de ella por DNI o nombre`, () => {
+      const component = new Componente({} as ApiService, new DatePipe('en-US'));
+      component.datosReporte = Array.from({ length: 12 }, (_, i) => ({
+        orden: 'OFICINA', dni: String(12345670 + i), personal: `Ángela ${i}`, personalId: i, marcaciones: {}
+      }));
+      const idsVisibles = () => component.datosAgrupados.flatMap(grupo => grupo.empleados.map(empleado => empleado.personalId));
 
-    component.agruparDatosPorOrden();
-    expect(idsVisibles()).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
+      component.agruparDatosPorOrden();
+      expect(idsVisibles()).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
 
-    component.aplicarFiltroPersonal('12345681');
-    expect(idsVisibles()).toEqual([11]);
+      component.aplicarFiltroPersonal('12345681');
+      expect(idsVisibles()).toEqual([11]);
 
-    component.aplicarFiltroPersonal('angela');
-    expect(component.totalFilasCoincidentes).toBe(12);
-    component.cambiarPaginaPersonal(1);
-    expect(idsVisibles()).toEqual([10, 11]);
+      component.aplicarFiltroPersonal('angela');
+      expect(component.totalFilasCoincidentes).toBe(12);
+      component.cambiarPaginaPersonal(1);
+      expect(idsVisibles()).toEqual([10, 11]);
 
-    component.aplicarFiltroPersonal('sin coincidencias');
-    expect(idsVisibles()).toEqual([]);
-    component.aplicarFiltroPersonal('');
-    expect(idsVisibles().length).toBe(10);
-    expect(component.datosReporte.length).toBe(12);
-  });
+      component.aplicarFiltroPersonal('sin coincidencias');
+      expect(idsVisibles()).toEqual([]);
+      component.aplicarFiltroPersonal('');
+      expect(idsVisibles().length).toBe(10);
+      expect(component.datosReporte.length).toBe(12);
+    });
+  }
 
   it('renderiza grupos de marcaciones y asignaciones con el trackBy compartido', async () => {
     await TestBed.configureTestingModule({
@@ -75,44 +78,46 @@ describe('Reporte de conformidad de marcaciones', () => {
     tipoEvento, ordenTrabajo: { id: 1 }, adjuntos
   });
 
-  it('descarga un PDF A4 vertical y recupera un solo adjunto de firma por jornal', async () => {
-    const canvas = document.createElement('canvas');
-    canvas.width = 30;
-    canvas.height = 10;
-    const png = await new Promise<Blob>(resolve => canvas.toBlob(blob => resolve(blob!), 'image/png'));
-    const urlFirma = 'https://example.test/firma.png';
-    const fetchImagen = spyOn(window, 'fetch').and.callFake(async entrada =>
-      entrada === urlFirma ? new Response(png) : new Response(null, { status: 404 })
-    );
-    const api = jasmine.createSpyObj('ApiService', ['obtenerAdjuntoImagen', 'descargarAdjunto']);
-    api.obtenerAdjuntoImagen.and.returnValue(of(` ${urlFirma}\n`));
-    const component = new MantoMarcacionesComponent(api, new DatePipe('en-US'));
-    component.blockUI = jasmine.createSpyObj('BlockUI', ['start', 'stop']);
-    component.columnasdinamicas = [{ fecha: '2026-11-26' }, { fecha: '2026-11-27' }];
-    component.marcaciones = [
-      marca(3, '2026-11-26T19:00:00', 1),
-      marca(2, '2026-11-26T18:00:00', 1, [{ tipo: 3, adjuntoId: 24953 }]),
-      marca(1, '2026-11-26T08:00:00', 0, [{ tipo: 1, adjuntoId: 99 }, { tipo: 3, adjuntoId: 24953 }])
-    ];
-    const descargar = spyOn(URL, 'createObjectURL').and.callThrough();
-    const mostrarMensaje = spyOn(component, 'showMessage');
-    spyOn(HTMLAnchorElement.prototype, 'click');
+  for (const Componente of [ReporteMarcacionComponent, MantoMarcacionesComponent]) {
+    it(`${Componente.name} descarga un PDF A4 vertical y recupera un solo adjunto de firma por jornal`, async () => {
+      const canvas = document.createElement('canvas');
+      canvas.width = 30;
+      canvas.height = 10;
+      const png = await new Promise<Blob>(resolve => canvas.toBlob(blob => resolve(blob!), 'image/png'));
+      const urlFirma = 'https://example.test/firma.png';
+      const fetchImagen = spyOn(window, 'fetch').and.callFake(async entrada =>
+        entrada === urlFirma ? new Response(png) : new Response(null, { status: 404 })
+      );
+      const api = jasmine.createSpyObj('ApiService', ['obtenerAdjuntoImagen', 'descargarAdjunto']);
+      api.obtenerAdjuntoImagen.and.returnValue(of(` ${urlFirma}\n`));
+      const component = new Componente(api, new DatePipe('en-US'));
+      component.blockUI = jasmine.createSpyObj('BlockUI', ['start', 'stop']);
+      component.columnasdinamicas = [{ fecha: '2026-11-26' }, { fecha: '2026-11-27' }];
+      component.marcaciones = [
+        marca(3, '2026-11-26T19:00:00', 1),
+        marca(2, '2026-11-26T18:00:00', 1, [{ tipo: 3, adjuntoId: 24953 }]),
+        marca(1, '2026-11-26T08:00:00', 0, [{ tipo: 1, adjuntoId: 99 }, { tipo: 3, adjuntoId: 24953 }])
+      ];
+      const descargar = spyOn(URL, 'createObjectURL').and.callThrough();
+      const mostrarMensaje = spyOn(component, 'showMessage');
+      spyOn(HTMLAnchorElement.prototype, 'click');
 
-    await component.descargarReporteConformidad(empleado);
+      await component.descargarReporteConformidad(empleado);
 
-    expect(api.obtenerAdjuntoImagen).toHaveBeenCalledOnceWith(24953);
-    expect(api.descargarAdjunto).not.toHaveBeenCalled();
-    expect(fetchImagen).toHaveBeenCalledWith(urlFirma, { cache: 'no-store' });
-    expect(mostrarMensaje).toHaveBeenCalledOnceWith('Reporte de conformidad descargado', 'success');
-    const archivo = descargar.calls.mostRecent().args[0] as Blob;
-    expect(archivo.type).toBe('application/pdf');
-    const pdf = await archivo.text();
-    expect(pdf).toMatch(/^%PDF-/);
-    const medidas = pdf.match(/MediaBox \[0 0 ([\d.]+) ([\d.]+)\]/);
-    expect(Number(medidas?.[1])).toBeCloseTo(595.28);
-    expect(Number(medidas?.[2])).toBeCloseTo(841.89);
-    expect(pdf).toContain('/Subtype /Image');
-  });
+      expect(api.obtenerAdjuntoImagen).toHaveBeenCalledOnceWith(24953);
+      expect(api.descargarAdjunto).not.toHaveBeenCalled();
+      expect(fetchImagen).toHaveBeenCalledWith(urlFirma, { cache: 'no-store' });
+      expect(mostrarMensaje).toHaveBeenCalledOnceWith('Reporte de conformidad descargado', 'success');
+      const archivo = descargar.calls.mostRecent().args[0] as Blob;
+      expect(archivo.type).toBe('application/pdf');
+      const pdf = await archivo.text();
+      expect(pdf).toMatch(/^%PDF-/);
+      const medidas = pdf.match(/MediaBox \[0 0 ([\d.]+) ([\d.]+)\]/);
+      expect(Number(medidas?.[1])).toBeCloseTo(595.28);
+      expect(Number(medidas?.[2])).toBeCloseTo(841.89);
+      expect(pdf).toContain('/Subtype /Image');
+    });
+  }
 
   it('resuelve una respuesta de adjunto que entrega el enlace como texto JSON', async () => {
     const canvas = document.createElement('canvas');

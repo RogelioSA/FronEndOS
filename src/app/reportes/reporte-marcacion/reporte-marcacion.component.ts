@@ -81,8 +81,8 @@ export class ReporteMarcacionComponent {
 
   private readonly ordenTrabajoOficinaId = 0;
   protected readonly restringirMarcacionesOficina: boolean = false;
-  readonly limiteFilasTabla: number = 0;
-  readonly mostrarReporteConformidad: boolean = false;
+  readonly limiteFilasTabla = 10;
+  readonly mostrarReporteConformidad = true;
   descargandoConformidad = false;
   private readonly ordenTrabajoVacacionesId = 37;
   private readonly ordenTrabajoChileId = 53;
